@@ -8,6 +8,8 @@ import socket
 from datetime import date, datetime, timezone, timedelta
 import asyncio
 import logging
+from functools import wraps
+from threading import RLock
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -18,6 +20,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, get_db
+from app import invertech
+from app.invertech_package import ha_package as invertech_package
 from app.irrigation_sequence import DELAY_SECONDS, ValveRun, preview_sequence
 from app.ha_credentials import delete_config as delete_home_assistant_config, read_config as read_stored_home_assistant_config, write_config as write_home_assistant_config
 from app.models import IrrigationSmartMapping, IrrigationStationMapping, Bed, Crop, IrrigationBedProfile, IrrigationCropProfile, IrrigationDailyReport, IrrigationSensorGroup, IrrigationWaterLedger, IrrigationValveBed, IrrigationValveZone, Planting, Variety
@@ -25,6 +29,15 @@ from app.models import IrrigationSmartMapping, IrrigationStationMapping, Bed, Cr
 router = APIRouter(prefix="/api/irrigation")
 logger = logging.getLogger(__name__)
 FARM_ID = 1
+_automation_lock = RLock()
+
+
+def _serialized_automation(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        with _automation_lock:
+            return function(*args, **kwargs)
+    return wrapped
 
 
 class Input(BaseModel):
@@ -236,6 +249,7 @@ def automatic_irrigation_status():
 
 
 @router.put("/automatic-irrigation")
+@_serialized_automation
 def configure_automatic_irrigation(payload: AutomaticIrrigationConfig):
     state = _read_automatic_state()
     if payload.enabled and not state.get("enabled"):
@@ -247,6 +261,75 @@ def configure_automatic_irrigation(payload: AutomaticIrrigationConfig):
             "message": "Samodejno zalivanje je vključeno." if state["enabled"] else "Samodejno zalivanje je izključeno."}
 
 
+@router.get("/invertech/config")
+def get_invertech_config():
+    return _read_automatic_state().get("invertech")
+
+
+@router.put("/invertech/config")
+@_serialized_automation
+def configure_invertech(payload: invertech.Config):
+    state = _read_automatic_state()
+    state["invertech"] = payload.model_dump()
+    _write_automatic_state(state)
+    return state["invertech"]
+
+
+@router.get("/invertech/ha-package")
+def export_invertech_package():
+    value = get_invertech_config()
+    if not value:
+        raise HTTPException(409, "Najprej shrani nastavitve Invertech.")
+    # JSON is a YAML subset and can be saved as an HA packages/*.yaml file.
+    return invertech_package(invertech.Config.model_validate(value))
+
+
+@router.get("/invertech/status")
+def invertech_status():
+    base_url, token = home_assistant_config()
+    if not base_url:
+        raise HTTPException(409, "Home Assistant ni povezan.")
+    try:
+        with httpx.Client(timeout=5.0, follow_redirects=False) as client:
+            measured = invertech.telemetry(invertech.fetch_states(client, base_url, ha_headers(token)))
+        return {"telemetry": measured, "automatic_execution": False}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, ArithmeticError):
+        raise HTTPException(503, "Meritve Invertech niso dosegljive, veljavne ali sveže.")
+
+
+def _invertech_heartbeat_safely():
+    try:
+        state = _read_automatic_state()
+        if not state.get("enabled") or not state.get("invertech"):
+            return
+        config = invertech.Config.model_validate(state["invertech"])
+        if not config.enabled:
+            return
+        base_url, token = home_assistant_config()
+        if not base_url:
+            return
+        with httpx.Client(timeout=5.0, follow_redirects=False) as client:
+            response = client.get(f"{base_url}/api/states/sensor.growmaster_invertech_configuration", headers=ha_headers(token))
+            response.raise_for_status()
+            if response.json().get("state") != invertech.fingerprint(config):
+                return
+            response = client.post(f"{base_url}/api/services/input_datetime/set_datetime", headers=ha_headers(token),
+                json={"entity_id": "input_datetime.growmaster_invertech_heartbeat", "timestamp": datetime.now(timezone.utc).timestamp()})
+            response.raise_for_status()
+    except Exception:
+        logger.exception("Invertech heartbeat failed; local lease will expire.")
+
+
+async def _invertech_heartbeat_worker(stop_event):
+    while not stop_event.is_set():
+        await asyncio.to_thread(_invertech_heartbeat_safely)
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=10)
+        except TimeoutError:
+            pass
+
+
+@_serialized_automation
 def automatic_irrigation_tick(db: Session):
     """Execute only fresh, ready Smart Irrigation plans, once per local day and valve."""
     from zoneinfo import ZoneInfo
@@ -259,10 +342,11 @@ def automatic_irrigation_tick(db: Session):
     runs = state.setdefault("runs", {})
     day_runs = runs.setdefault(day_key, {})
     readiness = daily_readiness(today, db)
+    pump_config = invertech.Config.model_validate(state["invertech"]) if state.get("invertech") else None
     # New HA run drafts are review-only until the local shared-pump executor is validated.
     preview_actions = [row.get("action") for row in readiness["rows"]]
     preview_actions += [group.get("action") for group in readiness.get("valve_groups", [])]
-    if any(action and action.get("action") == "opensprinkler.run" for action in preview_actions):
+    if not (pump_config and pump_config.enabled) and any(action and action.get("action") == "opensprinkler.run" for action in preview_actions):
         return {"status": "blocked", "reason": "Osnutki opensprinkler.run so samo za pregled; lokalno krmiljenje črpalke še ni potrjeno.", "started": 0}
     base_url, token = home_assistant_config()
     if not base_url or not token:
@@ -333,6 +417,14 @@ def automatic_irrigation_tick(db: Session):
     if waiting_for_kc:
         return {"status": "kc_updated_waiting_for_recalculation", "updated_zones": 0, "started": 0}
 
+    if pump_config and pump_config.enabled:
+        try:
+            with httpx.Client(timeout=5.0, follow_redirects=False) as client:
+                return invertech.submit_one(pump_config, readiness, day_runs, lambda: _write_automatic_state(state),
+                    client, base_url, ha_headers(token), datetime.now(timezone.utc))
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, ArithmeticError):
+            return {"status": "blocked", "reason": "Lokalni Invertech nadzor ali sveže meritve niso dosegljive.", "started": 0}
+
     actions = {}
     for row in readiness["rows"]:
         if row.get("mode") != "smart_irrigation" or not row.get("ready") or row.get("decision") != "irrigate":
@@ -382,6 +474,15 @@ def _automatic_irrigation_tick_safely():
 
 
 async def automatic_irrigation_worker(stop_event: asyncio.Event):
+    heartbeat = asyncio.create_task(_invertech_heartbeat_worker(stop_event))
+    try:
+        await _automatic_irrigation_schedule(stop_event)
+    finally:
+        heartbeat.cancel()
+        await asyncio.gather(heartbeat, return_exceptions=True)
+
+
+async def _automatic_irrigation_schedule(stop_event: asyncio.Event):
     while not stop_event.is_set():
         await asyncio.to_thread(_automatic_irrigation_tick_safely)
         try:
@@ -1545,6 +1646,7 @@ def home_assistant_states(db: Session = Depends(get_db)):
 
 
 @router.post("/home-assistant/smart-irrigation")
+@_serialized_automation
 def send_smart_irrigation(day: date, db: Session = Depends(get_db)):
     """Send only validated Kc multipliers; never call an irrigation controller."""
     base_url, token = home_assistant_config()

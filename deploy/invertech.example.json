@@ -1,0 +1,19 @@
+{
+  "enabled": false,
+  "commissioned": false,
+  "gateway_host": "192.168.10.20",
+  "gateway_port": 502,
+  "transport": "rtuovertcp",
+  "slave": 1,
+  "pump_enable_entity": "switch.pump_permission",
+  "safety_ready_entity": "binary_sensor.wired_safety",
+  "controller_entities": ["switch.opensprinkler_controller_enabled"],
+  "max_pressure_bar": 3.0,
+  "stations": {
+    "switch.bed_1_enabled": {
+      "running_entity": "binary_sensor.bed_1_running",
+      "pressure_bar": 2.5,
+      "max_run_seconds": 3600
+    }
+  }
+}
