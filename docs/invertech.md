@@ -1,0 +1,153 @@
+# ZDS Invertech 1150: GrowMaster and local Home Assistant
+
+Implemented against GrowMaster 1.25.14 (27d1cf9). Disabled by default. This is
+source implementation and an HA package generator, not a deployed installation
+or evidence of a successful physical safety test.
+
+## Architecture
+
+GrowMaster retains water-demand decisions, WH51 readiness, WS90/ET0 inputs,
+Smart Irrigation Kc/recalculation checks, shared-valve checks and daily run
+deduplication. Up to 100 station mappings and two OpenSprinkler controllers are
+accepted. The existing bed and sensor data model is unchanged.
+
+GrowMaster -- Tailscale/OpenWrt -- local Home Assistant -- LAN RS485/Ethernet
+gateway -- Invertech. Home Assistant and the gateway must be at the irrigation
+site. The Modbus and OpenSprinkler safety path must not depend on WAN/Tailscale.
+Only HA is the RS485 master. Choose `rtuovertcp` for a transparent serial server,
+or `tcp` for a gateway translating Modbus TCP to RTU. Set matching slave, baud,
+parity and stop bits on the gateway/inverter locally; the code does not rewrite
+communication parameters. The supplied host/IP and entity names are examples.
+
+Keep the gateway on the local LAN; no public Modbus port forwarding. OpenWrt
+routes the necessary HA access over the existing Tailscale network. No router,
+Tailscale ACL or device setting is changed by this implementation.
+
+## Registers and EEPROM
+
+The operator supplied NASTEC Service's confirmation of the Invertech table and
+the V5.0 manual location: <https://service.nastec.eu/en/manuals>.
+Indexes are converted to wire addresses by subtracting one. The public V2.0
+manual also explicitly documents this addressing convention:
+<https://manuals.nastec.eu/nastec/modbus/v2/en.pdf>.
+
+| Index | Wire address | Meaning / conversion |
+|---|---:|---|
+| 1052 | 1051 | Requested pressure, raw / 10 bar; only writable value |
+| 5152 | 5151 | Measured pressure, raw / 10 bar |
+| 5153 | 5152 | Updated pressure setpoint, raw / 10 bar |
+| 5155 | 5154 | Motor current, raw / 10 A |
+| 5156 | 5155 | Motor frequency, raw / 10 Hz |
+| 5157 | 5156 | Power, raw × 100 W |
+| 5161 | 5160 | Operating status |
+| 5162 | 5161 | Active alarms, low word |
+| 5213 | 5212 | Active alarms, high word |
+| 4034 coil | 4033 | P024 EEPROM enabled; read only |
+
+HA exposes raw sensors; `/invertech/status` converts units once and combines
+both alarm words. Measurements older than 20 seconds, future timestamps,
+missing values, nonintegers and out-of-range values are rejected.
+
+P024 OFF is necessary but not sufficient: pressure writes while inverter OFF
+still wear EEPROM. Setpoint writes therefore require ON status 2, 4 or 5,
+fresh P024 OFF and no alarm. Other states are conservatively blocked.
+Setpoints are written only when changed and acknowledged through fresh 5153.
+Units must be commissioned as bar. Inverter startup, input function and polarity
+must be configured on site so removing pump permission inhibits the motor while
+the inverter remains ON (typically status 4).
+
+Register 1001 is never written: NASTEC confirms start/stop always writes EEPROM.
+Coil 4043 is not changed: redefining input polarity without knowing the wiring
+can start a motor. A separate local permission contact handles frequent stops.
+
+## Local safety and execution
+
+The HA package starts with its fault latch ON after every HA restart. A mapped,
+fresh physical safety-chain input and an independent fail-open pump-permission
+watchdog/contact are prerequisites. A normal latching network relay or an HA
+input_boolean is not a suitable substitute. The independent circuit must remove
+permission if HA, its local network, or its output controller fails. Its design,
+wiring and timing cannot be established from the available project files.
+OpenSprinkler's running sensor confirms controller state, not mechanical valve
+position; include hydraulic/flow protection and inverter dry-run/overpressure
+protection in the commissioned safety chain.
+The safety input and all configured running sensors must report at least once
+every 20 seconds, even when unchanged. Event-only entities cannot satisfy this
+freshness contract; configure periodic reporting before enabling execution.
+
+One local job executes at a time, with no queued future jobs. GrowMaster persists
+intent before sending it and does not retry pending, uncertain or submitted
+jobs. HA validates the allowlisted station, pressure, duration and 15-second
+submission expiry. It verifies all configured stations idle, sets/acknowledges
+pressure while inhibited, opens the valve with a controller-native time limit,
+confirms running state, then enables the pump. Runs shorter than 30 seconds are
+blocked. The pump is stopped 15 seconds before the valve's hard time limit;
+valves are explicitly closed only after a new zero-frequency sample. If stop
+confirmation fails, explicit valve closure is withheld and the hardware timer
+remains the final bound. Actual powered watering time is therefore shorter than
+the requested valve runtime. No water-ledger credit is recorded from submission.
+
+GrowMaster renews a 30-second heartbeat every 10 seconds while both automation
+and Invertech are enabled and the installed package fingerprint matches. The
+local HA watchdog checks every 2 seconds. Lost/stale heartbeat, telemetry,
+permission/safety state, active alarms, excessive pressure, loss of a running
+valve, or an unexpectedly terminated run script invokes a latched abort:
+cancel the run, remove pump permission, await fresh zero frequency, stop valves.
+HA startup/shutdown invokes the same abort. There is no automatic fault reset or
+automatic replay after connectivity returns. A13 is monitored, but the WAN-loss
+protection does not rely on A13 being raised.
+
+No overlapping valve transitions are enabled in this execution path. Each job
+stops before the next; the older sequence preview remains a simulation. This
+avoids treating its fixed-delay preview as verified hardware control.
+
+## Configuration and installation
+
+1. Use a single GrowMaster backend worker (the existing deployment model).
+   Configuration and scheduler writes are serialized within that process.
+2. With automation disabled, populate `deploy/invertech.example.json` with the
+   actual gateway, safe pressure limit, pump-permission and safety entities,
+   controller entities, station running sensors and per-station limits.
+3. Send this object to authenticated `PUT /api/irrigation/invertech/config`.
+   Credentials remain in the existing encrypted HA configuration. No new token
+   or environment variable is introduced.
+4. Save authenticated `GET /api/irrigation/invertech/ha-package` as a local HA
+   `packages/growmaster_invertech.yaml`. Its JSON content is valid YAML. Enable
+   HA packages through the installation's existing configuration, validate it,
+   and restart HA. Verify the generated entity IDs match exactly (HA may retain
+   renamed IDs in its entity registry). Review the generated local station list.
+5. Check authenticated `GET /api/irrigation/invertech/status` against the inverter
+   display. Confirm pressure units, register scaling, P024, ON-with-inhibit and
+   the physical safety-chain behavior. Fault-test WAN, gateway, HA power and
+   valve-link loss locally before commissioning. The native valve timeout must
+   be safe even if the pump-stop confirmation cannot be obtained.
+6. Only after those tests, save `commissioned: true`, `enabled: true`, enable
+   existing automatic irrigation, and manually clear
+   `input_boolean.growmaster_invertech_fault`. A package settings change requires
+   regeneration/reinstallation; a fingerprint mismatch stops heartbeat renewal.
+
+The existing five-minute decision loop submits at most one ready station per
+pass. Both WH51 and Smart Irrigation decisions use the local executor when
+enabled. Smart Irrigation still must finish fresh recalculation after Kc updates.
+Disable automation or Invertech to stop renewing the local lease; allow up to
+32 seconds plus motor ramp-down. This is not an emergency-stop button.
+
+Relevant API: GET/PUT `/api/irrigation/invertech/config`, GET
+`/api/irrigation/invertech/status`, GET `/api/irrigation/invertech/ha-package`.
+The irrigation screen includes a **ZDS Invertech 1150** panel for connection,
+safety entities, up to 100 station settings, a timestamped telemetry snapshot,
+and download of the generated HA package. Saving settings always disables
+execution. Editing a connection or limit clears the local-commissioning
+confirmation; enabling is a separate action available only for saved, confirmed
+settings. Download requires saved settings and does not install the package.
+
+The implementation uses documented HA Modbus actions and OpenSprinkler
+`run_station` / `stop`, not the deprecated `opensprinkler.run` for execution:
+<https://www.home-assistant.io/integrations/modbus/>,
+<https://github.com/vinteo/hass-opensprinkler#using-actions>.
+
+Tests cover decoding, freshness, EEPROM guards, both alarm words, duplicate and
+uncertain submissions, 100 mappings, API configuration, heartbeat gating and
+the actual generated Jinja conditions. They do not replace HA's configuration
+validation or physical commissioning. Jinja2 is a development-test dependency
+only; production requirements are unchanged.
