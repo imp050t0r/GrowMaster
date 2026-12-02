@@ -134,7 +134,12 @@ Disable automation or Invertech to stop renewing the local lease; allow up to
 
 Relevant API: GET/PUT `/api/irrigation/invertech/config`, GET
 `/api/irrigation/invertech/status`, GET `/api/irrigation/invertech/ha-package`.
-There is no new graphical settings panel in this change.
+The irrigation screen includes a **ZDS Invertech 1150** panel for connection,
+safety entities, up to 100 station settings, a timestamped telemetry snapshot,
+and download of the generated HA package. Saving settings always disables
+execution. Editing a connection or limit clears the local-commissioning
+confirmation; enabling is a separate action available only for saved, confirmed
+settings. Download requires saved settings and does not install the package.
 
 The implementation uses documented HA Modbus actions and OpenSprinkler
 `run_station` / `stop`, not the deprecated `opensprinkler.run` for execution:

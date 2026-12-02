@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from "react";
 import {IrrigationDailySequence} from "./IrrigationDailySequence";
 import {IrrigationValveGroups} from "./IrrigationValveGroups";
+import {InvertechSettings} from "./InvertechSettings.jsx";
 import {apiRequest} from "./platform";
 import {cropIdForBed,dailyBedStates} from "./irrigationHelpers";
 
@@ -277,6 +278,7 @@ export function IrrigationPlanner({crops,beds}) {
       </button>
       {autoConfig.last_runs?.length>0&&<details><summary>Zadnji samodejni zagoni</summary><ul>{autoConfig.last_runs.map((run,i)=><li key={i}>{run.day} · {run.station} · {run.status} · {run.run_seconds} s</li>)}</ul></details>}
     </section>
+    <InvertechSettings haConfigured={Boolean(haStatus?.configured)}/>
     <h3>Smart Irrigation prek Home Assistanta</h3>
     <p>Stanje povezave: <strong>{haStatus?.connected?"povezano":haStatus?.configured?"nastavljeno, še nepreverjeno":"ni nastavljena"}</strong>. Vnesi URL Home Assistanta, ki je dosegljiv iz računalnika GrowMaster, in njegov dolgoročni dostopni žeton. Žeton se shrani šifrirano na podatkovni disk strežnika in ga GrowMaster ne prikaže nazaj. Za naslov `.local` mora biti ime dosegljivo iz Docker vsebnika; sicer uporabi lokalni IP.</p>
     {haStatus?.source==="environment"&&haStatus?.configured&&<p>Trenutno je uporabljena starejša strežniška nastavitev. Če shraniš obrazec, bo nastavitev iz aplikacije prevzela prednost.</p>}
@@ -297,6 +299,6 @@ export function IrrigationPlanner({crops,beds}) {
         {r.status==="draft"?<><p>{r.crop} · faza: {r.stage==="initial"?"začetna":r.stage==="mid"?"polna rast":"pozna"} ({r.stage_progress_pct}% rastnega cikla) · Kc {r.multiplier} · {r.action.target.entity_id}</p><p>Fazo je GrowMaster določil iz datuma setve in pričakovanega pobiranja.</p><textarea aria-label={`Smart Irrigation Kc za gredico ${r.bed||r.bed_id}`} readOnly rows={6} value={r.yaml}/></>:<ul>{r.reasons.map((w,i)=><li key={i}>{w}</li>)}</ul>}
       </article>)}</div>}
     {siPreview?.rows?.some(r=>r.status==="draft")&&<><label><input type="checkbox" checked={siConfirmed} onChange={e=>setSiConfirmed(e.target.checked)}/> Potrjujem, da sem preveril aktivno kulturo, profil Kc in HA cono za vse prikazane gredice. Fazo je GrowMaster izračunal iz datumov zasaditve.</label><button type="button" className="primary-button" disabled={!siConfirmed||!haStatus?.configured||haBusy||dirty} onClick={sendSmartIrrigation}>POŠLJI Kc V HOME ASSISTANT</button></>}
-    <small>ETc = ET₀ × Kc. Voda v koreninah je ocenjena iz poljske kapacitete, točke venenja in globine korenin. Izračun ne modelira kapilarnega dotoka, odtoka ali rasti korenin. GrowMaster pošlje samo posodobitve Kc; ventilov ne odpira.</small>
+    <small>ETc = ET₀ × Kc. Voda v koreninah je ocenjena iz poljske kapacitete, točke venenja in globine korenin. Izračun ne modelira kapilarnega dotoka, odtoka ali rasti korenin. Ta akcija pošlje samo posodobitve Kc; ventilov ne odpira.</small>
   </section>;
 }
