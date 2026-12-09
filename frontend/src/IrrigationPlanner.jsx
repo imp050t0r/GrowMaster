@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from "react";
 import {IrrigationDailySequence} from "./IrrigationDailySequence";
 import {IrrigationValveGroups} from "./IrrigationValveGroups";
+import {ManualIrrigation} from "./ManualIrrigation.jsx";
 import {InvertechSettings} from "./InvertechSettings.jsx";
 import {apiRequest} from "./platform";
 import {cropIdForBed,dailyBedStates} from "./irrigationHelpers";
@@ -170,10 +171,15 @@ export function IrrigationPlanner({crops,beds}) {
   const reportByBed=new Map(saved.map(item=>[item.bed_id,item]));
   const dailyStates=dailyBedStates(beds,crops,profiles,saved);
   const dirty=JSON.stringify(numeric(cp))!==JSON.stringify(numeric(storedCrop||cropEmpty))||JSON.stringify(numeric(bp))!==JSON.stringify(numeric({...bedEmpty,...storedBed}));
-  return <section className="panel" aria-label="Namakanje">
+  return <section className="panel" aria-label="Zalivanje">
+    <p className="eyebrow">GrowMaster · nadzor namakanja</p><h2>Zalivanje</h2>
+    <nav className="irrigation-navigation" aria-label="Razdelki zalivanja">
+      {[["overview","Pregled"],["automatic","Avtomatsko zalivanje"],["manual","Ročno zalivanje"],["zones","Cone / ventili"],["sensors","WH51 / WS90 / Smart Irrigation"],["invertech","ZDS Invertech / Modbus"],["connections","Povezave / nastavitve"],["history","Zgodovina"]].map(([id,label]) => <button type="button" className="secondary-button" key={id} onClick={() => {const target=document.getElementById(`irrigation-${id}`); if(target?.tagName==="DETAILS")target.open=true; target?.scrollIntoView({behavior:"smooth"});}}>{label}</button>)}
+    </nav>
+    <div id="irrigation-zones" className="irrigation-section"/>
     <IrrigationValveGroups crops={crops} beds={beds}/>
     <IrrigationDailySequence day={day.day} beds={beds} profiles={profiles} saved={saved}/>
-    <p className="eyebrow">Dnevna vodna bilanca</p><h2>Namakanje</h2>
+    <p className="eyebrow">Dnevna vodna bilanca</p><h3 id="irrigation-overview" className="irrigation-section">Pregled zalivanja</h3>
     <p>Dnevni pregled uporablja trenutno aktivno kulturo. Za gredice brez WH51 GrowMaster prebere sveže trajanje Smart Irrigation in iz nastavljenega pretoka oceni količino vode. Pregled se osveži ob odprtju, ob vrnitvi v aplikacijo in vsakih 15 minut. Ročni vodni izračun ET₀, dežja in začetnega primanjkljaja je ločen. Ročni OpenSprinkler osnutek je namenjen pregledu in sam ne zažene ventila. Ločena avtomatika deluje samo, če jo izrecno vklopiš.</p>
     <div className="irrigation-bed-review" aria-label={`Pregled gredic za ${day.day}`}>
       <div className="section-heading"><div><p className="eyebrow">Pregled za {day.day}</p><h3>Gredice z aktivnim posevkom</h3></div><span>{beds.filter(item=>item.current_planting).length} aktivnih</span></div>
@@ -232,7 +238,7 @@ export function IrrigationPlanner({crops,beds}) {
         <p>Gredico ročno dodeli WH51 skupini; v isto skupino lahko dodaš poljubno število gredic. Dodelitev se ne spreminja samodejno. Entity ID senzorja nastavi enkrat v konfiguraciji skupin spodaj.</p>
         <button className="secondary-button" disabled={!bedId||busy}>SHRANI PROFIL GREDE</button>
       </form></details>
-      <details><summary>WH51 skupine (največ 16)</summary><p>Vnesi HA entity ID enkrat na skupino. Potem v profilih ročno izberi, katere gredice ta senzor predstavlja.</p><div className="planning-form">{sensorGroups.map(group=><div className="range-form" key={group.group_number}><label>{group.group_number}. ime skupine<input maxLength={80} value={group.name} onChange={e=>setSensorGroups(current=>current.map(item=>item.group_number===group.group_number?{...item,name:e.target.value}:item))}/></label><label>WH51 entity ID<input placeholder={`sensor.wh51_${group.group_number}_soil_moisture`} pattern="sensor\.[a-z0-9_]+" maxLength={150} value={group.entity_id||""} onChange={e=>setSensorGroups(current=>current.map(item=>item.group_number===group.group_number?{...item,entity_id:e.target.value}:item))}/></label><button type="button" className="secondary-button" disabled={busy} onClick={()=>saveSensorGroup(group)}>SHRANI SKUPINO</button></div>)}</div></details>
+      <details id="irrigation-sensors" className="irrigation-section"><summary>WH51 skupine (največ 16)</summary><p>Vnesi HA entity ID enkrat na skupino. Potem v profilih ročno izberi, katere gredice ta senzor predstavlja.</p><div className="planning-form">{sensorGroups.map(group=><div className="range-form" key={group.group_number}><label>{group.group_number}. ime skupine<input maxLength={80} value={group.name} onChange={e=>setSensorGroups(current=>current.map(item=>item.group_number===group.group_number?{...item,name:e.target.value}:item))}/></label><label>WH51 entity ID<input placeholder={`sensor.wh51_${group.group_number}_soil_moisture`} pattern="sensor\.[a-z0-9_]+" maxLength={150} value={group.entity_id||""} onChange={e=>setSensorGroups(current=>current.map(item=>item.group_number===group.group_number?{...item,entity_id:e.target.value}:item))}/></label><button type="button" className="secondary-button" disabled={busy} onClick={()=>saveSensorGroup(group)}>SHRANI SKUPINO</button></div>)}</div></details>
     <h3>Dnevni izračun</h3><p>ET₀ je referenčna evapotranspiracija v mm/dan, ne samo izhlapevanje. Učinkoviti dež je voda, ki doseže korenine; pod streho ni enak dežju na postaji. Izvedeno zalivanje vnesi kot dejanski bruto odmerek v mm.</p>
     {dirty&&<p>Spremembe profilov najprej shrani. Izračun uporablja shranjene profile.</p>}
     <form className="planning-form" onSubmit={e=>{e.preventDefault();calculate(e.nativeEvent.submitter?.value==="save");}}>
@@ -268,7 +274,7 @@ export function IrrigationPlanner({crops,beds}) {
         {r.status==="draft"?<><p>{r.litres} l · {r.run_seconds} sekund · {r.action.data.entity_id}</p><ul>{r.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul><p>Spodnji zapis lahko po preverjanju uporabiš v Home Assistantu, Orodja za razvijalce → Akcije → YAML. Izvedba tam dejansko odpre ventil.</p><textarea aria-label={`Akcija OpenSprinkler za gredico ${r.bed||r.bed_id}`} readOnly rows={8} value={r.yaml}/></>:<ul>{r.reasons.map((w,i)=><li key={i}>{w}</li>)}</ul>}
       </article>)}</div>}
     <section className="irrigation-automation">
-      <h3>Samodejno zalivanje</h3>
+      <h3 id="irrigation-automatic" className="irrigation-section">Samodejno zalivanje</h3>
       <p>Ko je vključeno, GrowMaster po lokalni uri preverja sveže Smart Irrigation izračune. Pred odpiranjem ventila preveri aktivno kulturo, Kc, povezavo ventila, čas in omejitev zalivanja. Po vklopu in ob spremembi Kc počaka na nov Smart Irrigation izračun cone. Negotovega HA odgovora ne ponovi samodejno.</p>
       <label>Začni preverjanje po lokalni uri <input type="time" value={autoConfig.run_after_local_time||"07:00"} onChange={e=>setAutoConfig({...autoConfig,run_after_local_time:e.target.value})}/></label>
       <button type="button" className="secondary-button" disabled={haBusy||!haStatus?.configured} onClick={()=>saveAutomaticIrrigationSettings()}>SHRANI URNIK</button>
@@ -278,8 +284,10 @@ export function IrrigationPlanner({crops,beds}) {
       </button>
       {autoConfig.last_runs?.length>0&&<details><summary>Zadnji samodejni zagoni</summary><ul>{autoConfig.last_runs.map((run,i)=><li key={i}>{run.day} · {run.station} · {run.status} · {run.run_seconds} s</li>)}</ul></details>}
     </section>
+    <ManualIrrigation onAutomaticChange={setAutoConfig}/>
+    <div id="irrigation-invertech" className="irrigation-section"/>
     <InvertechSettings haConfigured={Boolean(haStatus?.configured)}/>
-    <h3>Smart Irrigation prek Home Assistanta</h3>
+    <h3 id="irrigation-connections" className="irrigation-section">Povezave · Smart Irrigation prek Home Assistanta</h3>
     <p>Stanje povezave: <strong>{haStatus?.connected?"povezano":haStatus?.configured?"nastavljeno, še nepreverjeno":"ni nastavljena"}</strong>. Vnesi URL Home Assistanta, ki je dosegljiv iz računalnika GrowMaster, in njegov dolgoročni dostopni žeton. Žeton se shrani šifrirano na podatkovni disk strežnika in ga GrowMaster ne prikaže nazaj. Za naslov `.local` mora biti ime dosegljivo iz Docker vsebnika; sicer uporabi lokalni IP.</p>
     {haStatus?.source==="environment"&&haStatus?.configured&&<p>Trenutno je uporabljena starejša strežniška nastavitev. Če shraniš obrazec, bo nastavitev iz aplikacije prevzela prednost.</p>}
     <form className="planning-form" onSubmit={saveHomeAssistantConfig}>

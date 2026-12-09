@@ -252,6 +252,8 @@ def automatic_irrigation_status():
 @_serialized_automation
 def configure_automatic_irrigation(payload: AutomaticIrrigationConfig):
     state = _read_automatic_state()
+    if payload.enabled and state.get("manual", {}).get("active"):
+        raise HTTPException(409, "Najprej zaključi ročni način; avtomatika se ne obnovi sama.")
     if payload.enabled and not state.get("enabled"):
         state["enabled_at"] = datetime.now(timezone.utc).isoformat()
     state["enabled"] = payload.enabled
@@ -270,6 +272,8 @@ def get_invertech_config():
 @_serialized_automation
 def configure_invertech(payload: invertech.Config):
     state = _read_automatic_state()
+    if state.get("manual", {}).get("active"):
+        raise HTTPException(409, "Pred spremembo nastavitev zaključi ročni način.")
     state["invertech"] = payload.model_dump()
     _write_automatic_state(state)
     return state["invertech"]
@@ -297,10 +301,13 @@ def invertech_status():
         raise HTTPException(503, "Meritve Invertech niso dosegljive, veljavne ali sveže.")
 
 
+@_serialized_automation
 def _invertech_heartbeat_safely():
     try:
         state = _read_automatic_state()
-        if not state.get("enabled") or not state.get("invertech"):
+        manual = state.get("manual", {})
+        manual_lease = manual.get("active") and manual.get("expires_at", 0) > datetime.now(timezone.utc).timestamp()
+        if not (state.get("enabled") or manual_lease) or not state.get("invertech"):
             return
         config = invertech.Config.model_validate(state["invertech"])
         if not config.enabled:
@@ -320,6 +327,121 @@ def _invertech_heartbeat_safely():
         logger.exception("Invertech heartbeat failed; local lease will expire.")
 
 
+class ManualIrrigationInput(Input):
+    station: invertech.Switch
+    pressure_bar: float = Field(gt=0, le=999.9, multiple_of=0.1, strict=True)
+    run_seconds: int = Field(ge=30, le=86400, strict=True)
+
+
+@router.get("/manual-irrigation")
+def manual_irrigation_status():
+    state = _read_automatic_state()
+    return {"session": state.get("manual"), "history": state.get("manual_history", [])[-20:],
+            "config": state.get("invertech"), "automatic": automatic_irrigation_status()}
+
+
+@router.post("/manual-irrigation/start")
+@_serialized_automation
+def start_manual_irrigation(payload: ManualIrrigationInput):
+    state = _read_automatic_state()
+    if state.get("manual", {}).get("active"):
+        raise HTTPException(409, "Ročni način je že odprt. Ne ponavljaj negotovega zagona.")
+    if not state.get("invertech"):
+        raise HTTPException(409, "Najprej nastavi in lokalno preizkusi Invertech.")
+    config = invertech.Config.model_validate(state["invertech"])
+    station = config.stations.get(payload.station)
+    if not config.enabled or not config.commissioned or station is None:
+        raise HTTPException(409, "Invertech ali izbrani ventil ni omogočen.")
+    if payload.pressure_bar > min(station.pressure_bar, config.max_pressure_bar) or payload.run_seconds > station.max_run_seconds:
+        raise HTTPException(422, "Tlak ali čas presega shranjeno omejitev ventila.")
+    base_url, token = home_assistant_config()
+    if not base_url or not token:
+        raise HTTPException(409, "Home Assistant ni povezan.")
+    now = datetime.now(timezone.utc)
+    # Persist the exclusion before any network call. No automatic replay on restart.
+    state["enabled"] = False
+    session = state["manual"] = {"active": True, "started_at": now.isoformat(),
+        "expires_at": now.timestamp() + payload.run_seconds, "release_after": now.timestamp() + payload.run_seconds + 32, "status": "pending", "runs": {}}
+    _write_automatic_state(state)
+    _invertech_heartbeat_safely()
+    readiness = {"rows": [{"ready": True, "decision": "irrigate", "action": {
+        "action": "opensprinkler.run_station", "data": {"entity_id": payload.station, "run_seconds": payload.run_seconds}}}]}
+    try:
+        with httpx.Client(timeout=5.0, follow_redirects=False) as client:
+            result = invertech.submit_one(config, readiness, session["runs"], lambda: _write_automatic_state(state),
+                client, base_url, ha_headers(token), now, pressure_bar=payload.pressure_bar)
+        session["status"] = result["status"]
+        session["note"] = result.get("reason") or result.get("note")
+        if result["status"] not in ("submitted", "uncertain"):
+            session["expires_at"] = 0
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, ArithmeticError):
+        session["status"] = "uncertain"
+        session["expires_at"] = 0
+        session["note"] = "Povezave ali meritev ni mogoče potrditi. Zagon se ne ponovi samodejno."
+    _write_automatic_state(state)
+    return manual_irrigation_status()
+
+
+@router.post("/manual-irrigation/stop")
+@_serialized_automation
+def stop_manual_irrigation():
+    state = _read_automatic_state()
+    session = state.get("manual", {})
+    if not session.get("active"):
+        raise HTTPException(409, "Ročni način ni odprt.")
+    session.update(expires_at=0, status="stop_requested", release_after=datetime.now(timezone.utc).timestamp() + 32)
+    state["enabled"] = False
+    _write_automatic_state(state)  # Stop lease even when HA cannot be reached.
+    base_url, token = home_assistant_config()
+    try:
+        if not base_url or not token:
+            raise ValueError("Missing HA")
+        with httpx.Client(timeout=5.0, follow_redirects=False) as client:
+            response = client.post(f"{base_url}/api/services/script/turn_on", headers=ha_headers(token),
+                json={"entity_id": "script.growmaster_invertech_abort"})
+            response.raise_for_status()
+        session["note"] = "Ustavitev je zahtevana; preveri mirovanje. Lokalna blokada ostane vključena."
+    except (httpx.HTTPError, ValueError):
+        session["status"] = "stop_uncertain"
+        session["note"] = "Ustavitev ni potrjena. Lokalno dovoljenje poteče najpozneje v 32 sekundah, nato sledi ustavljanje."
+    _write_automatic_state(state)
+    return manual_irrigation_status()
+
+
+@router.post("/manual-irrigation/finish")
+@_serialized_automation
+def finish_manual_irrigation():
+    state = _read_automatic_state()
+    session = state.get("manual", {})
+    if not session.get("active"):
+        raise HTTPException(409, "Ročni način ni odprt.")
+    if datetime.now(timezone.utc).timestamp() <= session.get("release_after", float("inf")):
+        raise HTTPException(409, "Počakaj na potek lokalnega dovoljenja (do 32 sekund po ustavitvi) in mirovanje.")
+    config = invertech.Config.model_validate(state["invertech"])
+    base_url, token = home_assistant_config()
+    try:
+        if not base_url or not token:
+            raise ValueError("Missing HA")
+        with httpx.Client(timeout=5.0, follow_redirects=False) as client:
+            states = invertech.fetch_states(client, base_url, ha_headers(token))
+        now = datetime.now(timezone.utc)
+        measured = invertech.telemetry(states, now)
+        by_id = {e["entity_id"]: e for e in states}
+        required = [config.pump_enable_entity, *(v.running_entity for v in config.stations.values())]
+        if measured["frequency_hz"] != 0 or any(by_id[e]["state"] != "off" or not invertech.fresh(by_id[e], now) for e in required):
+            raise ValueError("Not stopped")
+        if any(by_id.get(e, {}).get("state") != "off" for e in ("script.growmaster_invertech_run", "script.growmaster_invertech_stop", "script.growmaster_invertech_abort")):
+            raise ValueError("Executor busy")
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, ArithmeticError):
+        raise HTTPException(409, "Mirovanje črpalke in vseh ventilov še ni sveže potrjeno. Najprej ustavi in preveri lokalno stanje.")
+    session.update(active=False, expires_at=0, finished_at=now.isoformat())
+    state.setdefault("manual_history", []).append(dict(session))
+    state["manual_history"] = state["manual_history"][-100:]
+    state["enabled"] = False
+    _write_automatic_state(state)
+    return manual_irrigation_status()
+
+
 async def _invertech_heartbeat_worker(stop_event):
     while not stop_event.is_set():
         await asyncio.to_thread(_invertech_heartbeat_safely)
@@ -335,6 +457,8 @@ def automatic_irrigation_tick(db: Session):
     from zoneinfo import ZoneInfo
     local_now = datetime.now(ZoneInfo("Europe/Ljubljana"))
     state = _read_automatic_state()
+    if state.get("manual", {}).get("active"):
+        return {"status": "manual_mode", "started": 0}
     if not state.get("enabled") or local_now.strftime("%H:%M") < state.get("run_after_local_time", "07:00"):
         return {"status": "disabled_or_not_due", "started": 0}
     today = local_now.date()

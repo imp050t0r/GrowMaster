@@ -72,6 +72,7 @@ REGISTERS = {
 
 def fingerprint(config):
     settings = config.model_dump(exclude={"enabled", "commissioned"})
+    settings["executor_version"] = 2  # Manual bounded pressure requires a matching local package.
     return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
 
 
@@ -123,12 +124,13 @@ def fetch_states(client, base_url, headers):
     return states
 
 
-def submit_one(config, readiness, day_runs, persist, client, base_url, headers, now):
+def submit_one(config, readiness, day_runs, persist, client, base_url, headers, now, *, pressure_bar=None):
     """One bounded local job per pass. Persist intent before sending; never retry it."""
     if not config.enabled:
         return {"status": "blocked", "reason": "Invertech ni omogočen.", "started": 0}
     states = fetch_states(client, base_url, headers)
-    measured = telemetry(states, now)
+    # Samples can arrive during the HTTP request; validate against receipt time.
+    measured = telemetry(states, datetime.now(timezone.utc))
     by_id = {e["entity_id"]: e for e in states}
     required = {"script.growmaster_invertech_run": "off", "script.growmaster_invertech_stop": "off",
                 "script.growmaster_invertech_abort": "off", "input_boolean.growmaster_invertech_fault": "off",
@@ -152,14 +154,18 @@ def submit_one(config, readiness, day_runs, persist, client, base_url, headers, 
         seconds = data.get("run_seconds")
         if settings is None or type(seconds) is not int or not 30 <= seconds <= settings.max_run_seconds:
             return {"status": "blocked", "reason": "Ventil ali trajanje ni v lokalnih omejitvah.", "started": 0}
+        pressure = settings.pressure_bar if pressure_bar is None else pressure_bar
+        raw_pressure = Decimal(str(pressure)) * 10
+        if not raw_pressure.is_finite() or raw_pressure != raw_pressure.to_integral_value() or not 0 < pressure <= min(settings.pressure_bar, config.max_pressure_bar):
+            return {"status": "blocked", "reason": "Tlak presega dovoljeno omejitev ventila ali ni na desetinko bara.", "started": 0}
         day_runs[station] = {"station": station, "status": "pending", "started_at": now.isoformat(),
-                             "run_seconds": seconds, "pressure_bar": settings.pressure_bar}
+                             "run_seconds": seconds, "pressure_bar": pressure}
         persist()
         try:
             response = client.post(f"{base_url}/api/services/script/turn_on", headers=headers,
                 json={"entity_id": "script.growmaster_invertech_run", "variables": {
                     "station": station, "run_seconds": seconds,
-                    "pressure_raw": int(Decimal(str(settings.pressure_bar)) * 10),
+                    "pressure_raw": int(raw_pressure),
                     "expires_at": now.timestamp() + 15}})
             response.raise_for_status()
             day_runs[station]["status"] = "submitted"

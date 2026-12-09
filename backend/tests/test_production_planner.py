@@ -2,9 +2,147 @@ from datetime import date,timedelta
 import pytest
 from app.models import Crop,Variety
 from test_succession import setup
+import json
+from app.models import (IrrigationBedProfile, IrrigationCropProfile,
+                        IrrigationValveZone, IrrigationValveBed, IrrigationStationMapping)
 
 START=date(date.today().year+1,5,1)
 END=START+timedelta(days=120)
+
+
+def shared_profiles(db, beds, crop_ids, *, station=False):
+    if station:
+        for bed in beds:
+            db.add(IrrigationStationMapping(farm_id=1, bed_id=bed.id, station_entity='switch.shared'))
+    else:
+        zone = IrrigationValveZone(farm_id=1, controller_id='test', station_number=1, name='Shared')
+        db.add(zone); db.flush()
+        db.add_all([IrrigationValveBed(zone_id=zone.id, bed_id=b.id) for b in beds])
+    for bed in beds:
+        db.add(IrrigationBedProfile(farm_id=1, bed_id=bed.id, parameters=json.dumps({
+            'field_capacity_pct':30, 'wilting_point_pct':15, 'efficiency_pct':90,
+            'flow_l_min':7.5, 'max_application_mm':10, 'source':'test'})))
+    for crop_id in crop_ids:
+        db.add(IrrigationCropProfile(farm_id=1, crop_id=crop_id, parameters=json.dumps({
+            'kc_initial':1, 'kc_mid':1, 'kc_late':1, 'root_depth_m':.3,
+            'depletion_fraction':.5, 'source':'test'})))
+    db.commit()
+
+
+@pytest.mark.parametrize('station', [False, True])
+def test_shared_valve_allows_different_crops_with_compatible_profiles(setup, station):
+    db,beds,variety,_,_,client=prepare(setup)
+    crop,_=other_crop(db)
+    shared_profiles(db,beds[:2],[variety.crop_id,crop.id],station=station)
+    report=request(client,[variety.crop_id,crop.id],max_beds=2).json()
+    assert {p['crop_id'] for p in report['proposals']}=={variety.crop_id,crop.id}
+    assert all(p['shared_irrigation'] for p in report['proposals'])
+    assert not db.dirty and not db.new
+
+
+def test_shared_valve_preserves_rotation_for_each_bed(setup):
+    db,beds,variety,_,_,client=prepare(setup)
+    crop,_=other_crop(db)
+    beds[0].last_crop_family=variety.crop.family
+    beds[1].last_crop_family=crop.family
+    shared_profiles(db,beds[:2],[variety.crop_id,crop.id])
+    rows=request(client,[variety.crop_id,crop.id],max_beds=2).json()['proposals']
+    assert [p['crop_id'] for p in rows]==[crop.id,variety.crop_id]
+
+
+def test_shared_valve_missing_profile_fails_closed_without_blocking_independent_bed(setup):
+    db,beds,variety,_,_,client=prepare(setup)
+    shared_profiles(db,beds[:2],[])
+    report=request(client,[variety.crop_id]).json()
+    assert [p['bed_id'] for p in report['proposals']]==[beds[2].id]
+    assert all('profile' in p['reason'] for p in report['skipped_beds'])
+
+
+@pytest.mark.parametrize('field,value', [('kc_mid',1.5),('root_depth_m',.6)])
+def test_shared_valve_checks_other_plans_and_later_growth_stages(setup,field,value):
+    db,beds,variety,_,plan,client=prepare(setup)
+    crop,_=other_crop(db)
+    occupied=plan(bed=1);occupied.sowing_date=START;occupied.expected_harvest_date=END
+    shared_profiles(db,beds[:2],[variety.crop_id,crop.id])
+    profile=db.query(IrrigationCropProfile).filter_by(crop_id=variety.crop_id).one()
+    values=json.loads(profile.parameters);values[field]=value;profile.parameters=json.dumps(values)
+    db.commit()
+    report=request(client,[crop.id]).json()
+    assert beds[0].id not in {p['bed_id'] for p in report['proposals']}
+    assert 'Skupni ventil' in next(p['reason'] for p in report['skipped_beds'] if p['bed_id']==beds[0].id)
+
+
+def test_shared_valve_checks_new_proposals_against_each_other(setup):
+    db,beds,variety,_,_,client=prepare(setup)
+    crop,_=other_crop(db)
+    beds[1].last_crop_family=variety.crop.family
+    shared_profiles(db,beds[:2],[variety.crop_id,crop.id])
+    profile=db.query(IrrigationCropProfile).filter_by(crop_id=crop.id).one()
+    values=json.loads(profile.parameters);values['kc_late']=1.5;profile.parameters=json.dumps(values);db.commit()
+    report=request(client,[variety.crop_id,crop.id]).json()
+    assert beds[1].id not in {p['bed_id'] for p in report['proposals']}
+
+
+def test_shared_valve_active_unknown_release_blocks_peer(setup):
+    db,beds,variety,planting,_,client=prepare(setup)
+    occupied=planting();occupied.sowing_date=START-timedelta(days=10)
+    occupied.expected_harvest_date=START+timedelta(days=20)
+    variety.harvest_methods='cut_and_regrow'
+    crop,_=other_crop(db)
+    shared_profiles(db,beds[:2],[variety.crop_id,crop.id])
+    report=request(client,[crop.id]).json()
+    assert beds[1].id not in {p['bed_id'] for p in report['proposals']}
+    assert 'sprostitve' in next(p['reason'] for p in report['skipped_beds'] if p['bed_id']==beds[1].id)
+
+
+def test_shared_valve_nonoverlapping_plan_needs_no_profile(setup):
+    db,beds,variety,_,plan,client=prepare(setup)
+    crop,_=other_crop(db)
+    occupied=plan(bed=1);occupied.sowing_date=END+timedelta(days=1)
+    occupied.expected_harvest_date=END+timedelta(days=30)
+    shared_profiles(db,beds[:2],[crop.id])
+    report=request(client,[crop.id]).json()
+    assert beds[0].id in {p['bed_id'] for p in report['proposals']}
+
+
+def test_foreign_shared_valve_does_not_constrain_current_farm(setup):
+    db,beds,variety,_,_,client=prepare(setup)
+    shared_profiles(db,beds[:2],[])
+    db.query(IrrigationValveZone).update({'farm_id':2});db.commit()
+    assert len(request(client,[variety.crop_id]).json()['proposals'])==3
+
+
+@pytest.mark.parametrize('parameters', ['broken json', 'null', '{"kc_initial":NaN}'])
+def test_shared_valve_invalid_profile_explains_instead_of_crashing(setup, parameters):
+    db,beds,variety,_,_,client=prepare(setup)
+    shared_profiles(db,beds[:2],[variety.crop_id])
+    db.query(IrrigationCropProfile).update({'parameters':parameters});db.commit()
+    response=request(client,[variety.crop_id])
+    assert response.status_code==200
+    assert [p['bed_id'] for p in response.json()['proposals']]==[beds[2].id]
+
+
+def test_shared_valve_compares_flow_per_area_not_just_crop_kc(setup):
+    db,beds,variety,_,_,client=prepare(setup)
+    shared_profiles(db,beds[:2],[variety.crop_id])
+    profile=db.query(IrrigationBedProfile).filter_by(bed_id=beds[1].id).one()
+    values=json.loads(profile.parameters);values['flow_l_min']=15
+    profile.parameters=json.dumps(values);db.commit()
+    report=request(client,[variety.crop_id]).json()
+    assert beds[1].id not in {p['bed_id'] for p in report['proposals']}
+
+
+def test_shared_valve_ignores_cancelled_and_foreign_plans(setup):
+    db,beds,variety,_,plan,client=prepare(setup)
+    crop,_=other_crop(db)
+    for foreign in [False,True]:
+        occupied=plan(bed=1);occupied.sowing_date=START;occupied.expected_harvest_date=END
+        if foreign:
+            occupied.farm_id=2
+        else:
+            occupied.status='cancelled'
+    shared_profiles(db,beds[:2],[crop.id])
+    assert len(request(client,[crop.id]).json()['proposals'])==3
 
 def prepare(setup):
     db,beds,variety,planting,plan,client=setup

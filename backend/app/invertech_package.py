@@ -61,7 +61,7 @@ and 0 <= states('sensor.growmaster_invertech_5156')|float(-1) <= 9999 }}"""
     ]
     sequence = [
         {"variables": {"limits": limits}},
-        condition("{{ station in limits and run_seconds is integer and 30 <= run_seconds <= limits[station].seconds and pressure_raw is integer and pressure_raw == limits[station].pressure and 0 < expires_at|float(0) - as_timestamp(now()) <= 15 }}"),
+        condition("{{ station in limits and run_seconds is integer and 30 <= run_seconds <= limits[station].seconds and pressure_raw is integer and 0 < pressure_raw <= limits[station].pressure and 0 < expires_at|float(0) - as_timestamp(now()) <= 15 }}"),
         condition(health), condition(idle), condition(stopped),
         condition("{{ is_state('script.growmaster_invertech_stop','off') and is_state('script.growmaster_invertech_abort','off') }}"),
         {"variables": {"requested_at": "{{ as_timestamp(now()) }}"}},

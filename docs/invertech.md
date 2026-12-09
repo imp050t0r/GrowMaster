@@ -151,3 +151,46 @@ uncertain submissions, 100 mappings, API configuration, heartbeat gating and
 the actual generated Jinja conditions. They do not replace HA's configuration
 validation or physical commissioning. Jinja2 is a development-test dependency
 only; production requirements are unchanged.
+
+
+## Separate irrigation navigation and manual operation (2026-12-09)
+
+The main navigation now opens Zalivanje, rendering the existing IrrigationPlanner
+once. Plan keeps production, seed planning, succession/rotation and fertilization;
+its former irrigation position links to Zalivanje. Existing /api/irrigation paths,
+data files, tables and mappings are unchanged. The previous UI had no URL router.
+New #irrigation and #zalivanje links also accept #plan/irrigation and
+#planning/irrigation aliases (with an optional leading slash).
+Desktop navigation is on the left at widths >=1280px; narrow screens retain the
+existing responsive navigation, with six items including Zalivanje.
+
+Manual operation uses POST /api/irrigation/manual-irrigation/start with station,
+pressure_bar and run_seconds. Only commissioned, enabled, mapped stations are
+accepted. Pressure must be positive, in 0.1 bar steps, and no higher than the
+station's configured automatic pressure or the global maximum. Duration is 30s
+through the station maximum. This supports a supervised configured outlet, not
+an unrestricted hose/pump-only mode. There is no independent raw Modbus write.
+
+The existing submit_one and local HA run script execute both automatic and manual
+jobs. Starting manual operation persists the manual lock and disables automation
+before contacting HA. A second request is rejected while that lock exists,
+including after an uncertain response or backend restart. The bounded manual
+lease renews only until its stored deadline; the HA watchdog, native valve timer,
+P024/ON guard and stop sequence remain in force. A browser is not the safety timer.
+GET /manual-irrigation reports sessions and history; submissions do not credit
+the water ledger as completed irrigation.
+
+POST /manual-irrigation/stop revokes renewal before requesting the existing
+latched HA abort. Network failure is reported as uncertain, never as confirmed
+stopped. POST /manual-irrigation/finish requires the local lease grace period,
+fresh zero motor frequency, fresh pump/valve OFF states and idle scripts. It
+archives the session and leaves automation disabled. An operator must clear
+any local HA fault and separately enable automatic irrigation. No interrupted
+manual command is replayed.
+
+The package fingerprint now includes executor version 2 because the local script
+accepts bounded manual pressures. Regenerate and reinstall the HA package before
+using this version: an older package blocks both dispatch and heartbeat renewal.
+This deliberately fails closed; deploy while irrigation is idle. No device,
+Home Assistant installation or live database was modified by these source edits.
+Hardware commissioning and HA configuration validation remain required.

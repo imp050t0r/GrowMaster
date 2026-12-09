@@ -178,11 +178,15 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $TAG already exists; leaving it unchanged."
           else
+            notes_args=(--generate-notes)
+            if [ -f "docs/release-${VERSION}.md" ]; then
+              notes_args=(--notes-file "docs/release-${VERSION}.md")
+            fi
             gh release create "$TAG" \
               release/windows/GrowMaster-Setup-*.exe \
               release/GrowMaster-Android-*.apk \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "GrowMaster $VERSION" \
-              --generate-notes
+              "${notes_args[@]}"
           fi

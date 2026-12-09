@@ -24,7 +24,7 @@ export function ProductionPlanner({crops,plans,start,end,setStart,setEnd,onChoos
       <label>Največ novih gredic<input type="number" min="1" max="100" step="1" required value={maxBeds} onChange={e=>setMaxBeds(e.target.value)} /></label>
       <button className="primary-button" disabled={busy || !selected.length}>{busy?"PRIPRAVLJAM …":"PRIPRAVI PREDLOG"}</button>
     </form>
-    <p>Lokalna pravila preverijo kolobar, sezono, način vzgoje in prosta obdobja gred. Zunanji AI model ni uporabljen. Količine pridelka, dovolj semena in razpoložljive ure niso zagotovljene.</p>
+    <p>Lokalna pravila preverijo kolobar, sezono, način vzgoje, prosta obdobja in združljivost zalivanja na skupnem ventilu. Različne kulture so mogoče, če shranjeni profili potrjujejo enake potrebe po trajanju in pogostosti zalivanja skozi prekrivajoče se rastne faze. Manjkajoči podatki zahtevajo dopolnitev profilov. Zunanji AI model ni uporabljen. Količine pridelka, dovolj semena in razpoložljive ure niso zagotovljene.</p>
     {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
     {report&&<><p>Predlogi: {report.proposals.length} · Obdobje: {report.start} – {report.end}</p>
       {!report.proposals.length&&<p>Ni ustreznega predloga. Preveri izbrane kulture, proste gredice in dolžino obdobja.</p>}
@@ -33,7 +33,7 @@ export function ProductionPlanner({crops,plans,start,end,setStart,setEnd,onChoos
         <p>Setev {p.sowing_date}{p.transplant_date?` · presajanje ${p.transplant_date}`:""} · prva žetev {p.predicted_harvest_start} – {p.predicted_harvest_end} · DTM {p.dynamic_dtm_days} dni</p>
         <ul>{p.reasons.map((reason,index)=><li key={index}>{reason}</li>)}</ul>
         {p.warnings.map((warning,index)=><p key={index}>{warning}</p>)}
-        <button type="button" className="secondary-button" onClick={()=>{onChoose(p);setNotice(`Predlog za gredico ${p.bed} je prenesen v obrazec. Vnesi pričakovane kg, preveri podatke in izberi DODAJ V NAČRT. Predlog še ni shranjen.`);}}>PRENESI V OBRAZEC</button>
+        <button type="button" className="secondary-button" disabled={p.shared_irrigation} onClick={()=>{onChoose(p);setNotice(`Predlog za gredico ${p.bed} je prenesen v obrazec. Vnesi pričakovane kg, preveri podatke in izberi DODAJ V NAČRT. Predlog še ni shranjen.`);}}>PRENESI V OBRAZEC</button>
       </article>)}
       {report.unassigned_crops.length>0&&<p>Brez predloga: {report.unassigned_crops.map(c=>c.crop).join(", ")}. Povečaj število gred ali preveri omejitve.</p>}
       {report.skipped_beds.length>0&&<details><summary>Izpuščene gredice ({report.skipped_beds.length})</summary><ul>{report.skipped_beds.map(b=><li key={b.bed_id}>{b.bed}: {b.reason}</li>)}</ul></details>}

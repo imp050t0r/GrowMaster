@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from app.dynamic_dtm import predict
 from app.planting_advisor import ROTATION_RULES, rotation_families, score_candidate, seasonal_assessment
 from app.succession import field_start, release_estimate
+from app.production_irrigation import irrigation_conflict, proposal_record
 
 
 def _candidate(bed, crop, variety, plans, history, start, end, today):
@@ -72,10 +73,11 @@ def _candidate(bed, crop, variety, plans, history, start, end, today):
             "expected_yield_kg": None, **result}
 
 
-def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *, today=None):
+def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *, today=None, irrigation=None):
     today = today or date.today()
     active_beds = {p.bed_id for p in plantings if p.status == "active"}
     proposals, skipped, counts = [], [], {}
+    irrigation_peers = [p for p in plans if p.status == "planned"] + [p for p in plantings if p.status == "active"]
     for bed in sorted(beds, key=lambda b: b.id):
         if len(proposals) >= max_beds:
             break
@@ -86,6 +88,7 @@ def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *,
         history = [p for p in plantings if p.bed_id == bed.id and p.status == "completed"
                    and (not p.completed_on or p.completed_on <= today)]
         candidates = []
+        irrigation_reasons = []
         for crop in crops:
             for variety in sorted(crop.varieties, key=lambda v: v.id):
                 try:
@@ -93,13 +96,18 @@ def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *,
                 except (OverflowError, TypeError, ValueError):
                     candidate = None
                 if candidate:
-                    candidates.append(candidate)
+                    conflict = irrigation_conflict(candidate, irrigation_peers, irrigation, today)
+                    if conflict:
+                        irrigation_reasons.append(conflict)
+                    else:
+                        candidates.append(candidate)
         if not candidates:
-            skipped.append({"bed_id": bed.id, "bed": bed.name, "reason": "Ni ustrezne kombinacije: preveri kolobar, prosto obdobje, sezono, način vzgoje in podatke sorte. Večkratno pobiranje ni samodejno razporejeno."})
+            skipped.append({"bed_id": bed.id, "bed": bed.name, "reason": " ".join(dict.fromkeys(irrigation_reasons)) if irrigation_reasons else "Ni ustrezne kombinacije: preveri kolobar, prosto obdobje, sezono, način vzgoje in podatke sorte. Večkratno pobiranje ni samodejno razporejeno."})
             continue
         candidates.sort(key=lambda c: (counts.get(c["crop_id"], 0), -c["score"], c["sowing_date"], c["crop_id"], c["variety_id"]))
         chosen = candidates[0]
         proposals.append(chosen)
+        irrigation_peers.append(proposal_record(chosen))
         counts[chosen["crop_id"]] = counts.get(chosen["crop_id"], 0)+1
     return {"start": start, "end": end, "as_of": today, "method": "local_rules",
             "proposals": proposals, "skipped_beds": skipped,

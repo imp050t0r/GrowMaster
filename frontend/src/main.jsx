@@ -90,7 +90,13 @@ function App() {
   const [installPrompt, setInstallPrompt] = useState(null);
   const [auth, setAuth] = useState({ loading: true, configured: false, authenticated: false, display_name: null, session_days: 30, demo_data_available: false });
   const [authForm, setAuthForm] = useState({ display_name: "", farm_name: "", keep_demo_data: false, password: "", confirmation: "" });
-  const [view, setView] = useState("dashboard");
+  const irrigationLink = () => /^#\/?(?:irrigation|zalivanje|(?:plan|planning)\/irrigation)(?:\/|$)/.test(window.location.hash);
+  const [view, setView] = useState(() => irrigationLink() ? "irrigation" : "dashboard");
+  useEffect(() => {
+    const followLink = () => {if (irrigationLink()) setView("irrigation");};
+    window.addEventListener("hashchange", followLink);
+    return () => window.removeEventListener("hashchange", followLink);
+  }, []);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [crops, setCrops] = useState([]);
   const [beds, setBeds] = useState([]);
@@ -1174,6 +1180,7 @@ function App() {
     ["dashboard", "Domov", "⌂"],
     ["beds", "Gredice", "▦"],
     ["tasks", "Opravila", "✓"],
+    ["irrigation", "Zalivanje", "♒"],
     ["orders", "Prodaja", "▤"],
   ];
   const moreNavigation = [
@@ -1198,6 +1205,8 @@ function App() {
 
   function openView(key) {
     setView(key);
+    if (key === "irrigation") window.history.replaceState(null, "", "#irrigation");
+    else if (irrigationLink()) window.history.replaceState(null, "", window.location.pathname + window.location.search);
     setMoreMenuOpen(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -1401,6 +1410,7 @@ function App() {
           supplierPaymentOrderId={supplierPaymentOrderId} beginSupplierPayment={beginSupplierPayment} cancelSupplierPayment={() => setSupplierPaymentOrderId(null)}
           supplierPaymentForm={supplierPaymentForm} setSupplierPaymentForm={setSupplierPaymentForm} recordSupplierPayment={recordSupplierPayment} />
       )}
+      {view === "irrigation" && <IrrigationPlanner crops={crops} beds={beds} />}
       {view === "planning" && (
         <PlanningView crops={crops} beds={beds} plans={plans} calendar={planningCalendar} forecast={forecast}
           form={planForm} setForm={setPlanForm} selectedCrop={selectedPlanCrop} changeCrop={changePlanCrop} createPlan={createPlan}
@@ -2438,7 +2448,7 @@ function PlanningView({ crops, beds, plans, calendar, forecast, form, setForm, s
     <WorkloadForecast plans={plans} start={start} end={end} />
     <SmartSeedPlanner plans={plans} start={start} end={end} />
     <HarvestForecast plans={plans} start={start} end={end} />
-    <IrrigationPlanner crops={crops} beds={beds} />
+    <p>Namakanje je v samostojni sekciji <a href="#irrigation">Zalivanje</a>.</p>
     <FertilizationPlanner beds={beds} />
     <section className="panel"><div className="section-heading"><div><p className="eyebrow">Prihodnje setve</p><h2>Načrtovane gredice</h2></div><span>{plans.length} zapisov</span></div><div className="plan-grid">{plans.map((plan) => <article key={plan.id}><div><span className={`plan-state ${plan.status}`}>{plan.status === "planned" ? "Načrtovano" : "Aktivirano"}</span><strong>{plan.crop} {plan.variety}</strong><span>Gredica {plan.bed} · setev {plan.sowing_date}</span><span>Žetev {plan.expected_harvest_date} · {plan.expected_yield_kg} kg</span><DynamicDtm prediction={plan.dynamic_dtm} recordType="plans" recordId={plan.id} canRefresh={plan.status === "planned"} /></div>{plan.status === "planned" && <div className="order-actions"><button className="secondary-button" onClick={() => activatePlan(plan.id)}>AKTIVIRAJ</button><button className="text-button danger-text" onClick={() => cancelPlan(plan.id)}>PREKLIČI</button></div>}</article>)}</div></section>
   </>;
