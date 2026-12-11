@@ -271,3 +271,28 @@ and the `garden_local_ha` option must never be selected without a real
 site-local HA and fail-deenergize safety circuit. Future garden-side
 executor support (e.g. an independent controller rather than HA) requires
 a separately reviewed protocol, hardware design and commissioning tests.
+
+
+## Offline safety scenario model (2026-12-11)
+
+An explicit, **device-free** contract simulator is available via
+`GET /api/irrigation/invertech/safety-simulation` and the Invertech
+settings panel. The simulated event sequences cover normal stop,
+WAN/Tailscale lease expiry, valve-feedback loss, independent
+overpressure trip, independent dry-run trip and a nonzero motor
+frequency after requested stop.
+
+The simulation starts from a hypothetical running state and checks
+that a *proposed* local executor would withdraw pump permission and
+would not claim a confirmed motor stop while frequency remains nonzero.
+The last case deliberately retains valve-open state and reports the
+unconfirmed stop. This model does not simulate physical contact
+timings, relay failures, dry-run sensor reliability, actual hydraulic
+response, or OpenSprinkler's independent valve timeouts.
+
+**No physical equipment is contacted, configured or certified.**
+The endpoint has no Home Assistant network requests, Modbus writes or
+relay actions. Passing a simulation is not commissioning evidence and
+does not bypass `executor_topology: unverified`. A separate designed
+and independently tested garden-side hardware interlock remains
+mandatory; track this work in issue #92.
