@@ -1,9 +1,10 @@
 {
   "enabled": false,
   "commissioned": false,
-  "gateway_host": "192.168.10.20",
+  "executor_topology": "unverified",
+  "gateway_host": "192.168.8.254",
   "gateway_port": 502,
-  "transport": "rtuovertcp",
+  "transport": "tcp",
   "slave": 1,
   "pump_enable_entity": "switch.pump_permission",
   "safety_ready_entity": "binary_sensor.wired_safety",

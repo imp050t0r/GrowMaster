@@ -11,7 +11,7 @@ from app.invertech_package import ha_package
 
 @pytest.fixture
 def config():
-    return Config(enabled=True, commissioned=True, gateway_host="192.168.10.20",
+    return Config(enabled=True, commissioned=True, executor_topology="garden_local_ha", gateway_host="192.168.10.20",
         pump_enable_entity="switch.pump_permission", safety_ready_entity="binary_sensor.wired_safety",
         controller_entities=["switch.controller"], max_pressure_bar=3.0,
         stations={"switch.bed_1": {"running_entity": "binary_sensor.bed_1_running",
@@ -264,3 +264,78 @@ def test_heartbeat_stops_when_disabled_or_local_package_differs(config, monkeypa
     monkeypatch.setattr(routes.httpx, "Client", lambda **kw: original(transport=httpx.MockTransport(request), **kw))
     routes._invertech_heartbeat_safely()
     assert len(posts) == expected
+
+
+def test_gateway_can_be_configured_before_hardware_without_enabling_irrigation(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import irrigation_routes as routes
+    monkeypatch.setenv("GROWMASTER_DATA_ROOT", str(tmp_path))
+    app = FastAPI()
+    app.include_router(routes.router)
+    with TestClient(app) as client:
+        assert client.get("/api/irrigation/invertech/gateway").json() is None
+        payload = {"gateway_host": "192.168.8.254", "gateway_port": 502,
+                   "transport": "tcp", "slave": 1}
+        response = client.put("/api/irrigation/invertech/gateway", json=payload)
+        assert response.status_code == 200 and response.json() == payload
+        assert client.get("/api/irrigation/invertech/gateway").json() == payload
+        assert client.get("/api/irrigation/invertech/config").json() is None
+        assert client.get("/api/irrigation/automatic-irrigation").json()["enabled"] is False
+        assert client.put("/api/irrigation/invertech/gateway", json={
+            **payload, "gateway_port": 0}).status_code == 422
+
+
+def test_gateway_setup_cannot_change_active_inverter_or_manual_session(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import irrigation_routes as routes
+    monkeypatch.setenv("GROWMASTER_DATA_ROOT", str(tmp_path))
+    app = FastAPI()
+    app.include_router(routes.router)
+    payload = {"gateway_host": "192.168.8.254", "gateway_port": 502,
+               "transport": "tcp", "slave": 1}
+    with TestClient(app) as client:
+        routes._write_automatic_state({"invertech": {"enabled": True}})
+        assert client.put("/api/irrigation/invertech/gateway", json=payload).status_code == 409
+        routes._write_automatic_state({"manual": {"active": True}})
+        assert client.put("/api/irrigation/invertech/gateway", json=payload).status_code == 409
+
+
+def test_remote_home_ha_cannot_arm_invertech_even_when_commissioned(config):
+    settings = config.model_dump()
+    settings["executor_topology"] = "unverified"
+    with pytest.raises(ValidationError, match="lokalno na vrtu"):
+        Config.model_validate(settings)
+    settings["enabled"] = False
+    assert Config.model_validate(settings).executor_topology == "unverified"
+
+
+def test_legacy_config_without_executor_topology_is_locked_by_default(config):
+    settings = config.model_dump()
+    settings.pop("executor_topology")
+    with pytest.raises(ValidationError):
+        Config.model_validate(settings)
+    settings["enabled"] = False
+    assert Config.model_validate(settings).executor_topology == "unverified"
+
+
+
+@pytest.mark.parametrize("topology", [None, "unverified"])
+def test_legacy_or_home_ha_invertech_never_runs_automatic_tick(config, monkeypatch, tmp_path, topology):
+    from app import irrigation_routes as routes
+    monkeypatch.setenv("GROWMASTER_DATA_ROOT", str(tmp_path))
+    setting = config.model_dump()
+    if topology is None:
+        setting.pop("executor_topology")
+    else:
+        setting["executor_topology"] = topology
+    routes._write_automatic_state({"enabled": True, "run_after_local_time": "00:00",
+                                   "runs": {}, "invertech": setting})
+    def forbidden(*args, **kwargs):
+        pytest.fail("No readiness calculation or network request before remote HA safety block")
+    monkeypatch.setattr(routes, "daily_readiness", forbidden)
+    monkeypatch.setattr(routes.httpx, "Client", forbidden)
+    result = routes.automatic_irrigation_tick(None)
+    assert result["status"] == "blocked"
+    assert result["started"] == 0

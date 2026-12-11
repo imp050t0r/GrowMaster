@@ -194,3 +194,142 @@ using this version: an older package blocks both dispatch and heartbeat renewal.
 This deliberately fails closed; deploy while irrigation is idle. No device,
 Home Assistant installation or live database was modified by these source edits.
 Hardware commissioning and HA configuration validation remain required.
+
+
+## Waveshare RS485 TO ETH (C) pre-installation (2026-12-11)
+
+The garden's Waveshare RS485 TO ETH (C) was reported reachable from the
+home Home Assistant on `192.168.8.254:502` (TCP connection exit code 0).
+This verifies network reachability **only**, not Modbus RTU responses.
+The ZDS Invertech 1150 has **not yet been installed**.
+
+For the Waveshare C, set TCP Server, Modbus TCP to RTU, TCP port 502,
+9600 baud, 8 data bits, no parity, 1 stop bit, and the actual gateway IP.
+Select `tcp` rather than `rtuovertcp` in GrowMaster. The UI offers a
+Waveshare C shortcut that changes the transport and port, preserves the
+entered address and stations, and clears commissioning approval. It does not
+contact the gateway, save settings, arm the inverter or change HA.
+
+**Safety architecture discrepancy requiring hardware design:** the user's
+existing Home Assistant runs at home on Raspberry Pi 4, while the garden
+router/OpenSprinkler/Waveshare are at another site over 4G/Tailscale.
+The implemented HA watchdog and pump-permission executor were designed for
+a **local garden HA**, and therefore must **not** be enabled against the remote
+home HA as a substitute for an independent garden-side safety controller.
+A suitable physically independent local watchdog/interlock and valve/pump
+stop strategy must be designed, installed and tested before commissioning.
+Until then keep `enabled: false`, `commissioned: false`; do not install
+the generated package as an active pump controller. Any future safe local
+executor must be verified before enabling automatic or manual irrigation.
+
+
+## GrowMaster passive gateway setup (PR #91)
+
+`GET /api/irrigation/invertech/gateway` reads separately stored gateway
+settings. `PUT /api/irrigation/invertech/gateway` validates and saves the
+gateway host, TCP port, `tcp`/`rtuovertcp` transport and slave ID. It
+does **not** make a socket connection, read a Modbus register, modify the
+full inverter configuration, install a package, start a valve or authorize a
+pump. An active inverter configuration or active manual run blocks editing
+these passive connection settings.
+
+The new UI panel starts with the user's reported `192.168.8.254:502` and
+the `tcp` transport, but explicitly distinguishes suggested form values
+from **saved** settings. After saving, the user can transfer the settings
+to the full inverter setup form. That action clears `commissioned`, does
+not save the full form or enable execution, and leaves existing valve and
+physical safety mappings untouched.
+
+The inverter is not installed yet. The required next architecture work is a
+**physically independent garden-side safety executor** for a network
+architecture with HA at home, not a WAN-based HA software watchdog.
+Any proposed executor must have verified failure response for loss of WAN,
+router, power and valve-control state before enabling live pumping.
+
+
+## Explicit HA executor topology gate (2026-12-11)
+
+The inverter configuration now stores `executor_topology`:
+`unverified` by default, or `garden_local_ha` only if a Home Assistant
+instance and its independent physical safety circuit truly operate at the
+garden. This is a hardware-topology declaration, **not** an automatically
+verified site-safety certificate. The user currently has HA **at home**,
+so their existing topology must remain `unverified`.
+
+Backend Pydantic configuration rejects `enabled: true` without
+`executor_topology: garden_local_ha`; this applies to manual HTTP calls,
+not only UI buttons. The execution adapter also checks the topology when
+dispatching irrigation. The UI disables the enable button for unverified
+topology and labels remote home HA unsafe for the current executor. Legacy
+saved configs lacking a topology field are treated as `unverified` and
+cannot stay enabled; manual migration plus a physical safety check is
+required for any old installation.
+
+The guard prevents accidental remote-HA activation but is not physical
+interlocking: a configuration checkbox cannot verify actual hardware,
+and the `garden_local_ha` option must never be selected without a real
+site-local HA and fail-deenergize safety circuit. Future garden-side
+executor support (e.g. an independent controller rather than HA) requires
+a separately reviewed protocol, hardware design and commissioning tests.
+
+
+## Offline safety scenario model (2026-12-11)
+
+An explicit, **device-free** contract simulator is available via
+`GET /api/irrigation/invertech/safety-simulation` and the Invertech
+settings panel. The simulated event sequences cover normal stop,
+WAN/Tailscale lease expiry, valve-feedback loss, independent
+overpressure trip, independent dry-run trip and a nonzero motor
+frequency after requested stop.
+
+The simulation starts from a hypothetical running state and checks
+that a *proposed* local executor would withdraw pump permission and
+would not claim a confirmed motor stop while frequency remains nonzero.
+The last case deliberately retains valve-open state and reports the
+unconfirmed stop. This model does not simulate physical contact
+timings, relay failures, dry-run sensor reliability, actual hydraulic
+response, or OpenSprinkler's independent valve timeouts.
+
+**No physical equipment is contacted, configured or certified.**
+The endpoint has no Home Assistant network requests, Modbus writes or
+relay actions. Passing a simulation is not commissioning evidence and
+does not bypass `executor_topology: unverified`. A separate designed
+and independently tested garden-side hardware interlock remains
+mandatory; track this work in issue #92.
+
+
+## Future garden-local bounded lease contract (offline model, 2026-12-11)
+
+The new pure-Python `backend/app/irrigation_local_lease.py` defines a
+**specification model**, not an operational controller. It starts with
+pump permission inhibited and a latched fault. Only a hypothetical
+independent local authorized reset with safe physical inputs and
+confirmed zero motor frequency can clear the latch. A grant requires
+a verified open valve, safe physical interlock, unique run ID,
+monotonically increasing command sequence and a lease limited to
+30 seconds. Renewals require the *same* run ID, a strictly newer
+sequence and an unexpired lease. A local timeout or loss of physical
+safety/valve feedback revokes pump permission and latches a fault.
+Merely reconnecting must not restore pumping. A stop request never
+asserts that the motor has actually stopped; that requires separate
+fresh local zero-frequency feedback.
+
+`GET /api/irrigation/invertech/local-lease-simulation` and the
+Invertech screen demonstrate an offline grant, renewal, replay
+rejection, WAN-expiry and reconnect rejection. **They never contact
+HA, Waveshare, OpenSprinkler or inverter.** The 30-second limit is
+a *simulation contract* for later hardware selection, not evidence
+that the present irrigation system has any independent local timer.
+Because the model lives in the GrowMaster backend rather than a
+garden-side safety controller, it cannot provide site-local
+fail-safe behavior as-is.
+
+Physical implementation still needs a truly independent
+fail-deenergize contactor/drive-enable interlock, watchdog driven
+on the garden side, robust local monotonic clock, network
+authentication, fixed station/pressure/run limits, pressure/flow
+monitoring, hardware timeouts, inverter-compatible wiring and
+on-site fault-injection commissioning. Site-local verification
+must include loss of WAN/Tailscale, OpenWrt power, local controller
+failure, valve state feedback and pump run-on. Until then keep
+`executor_topology: unverified` and never enable pump execution.

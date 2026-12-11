@@ -21,8 +21,10 @@ from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, get_db
 from app import invertech
+from app.irrigation_safety_simulator import all_scenarios
+from app.irrigation_local_lease import offline_demo
 from app.invertech_package import ha_package as invertech_package
-from app.irrigation_sequence import DELAY_SECONDS, ValveRun, preview_sequence
+from app.irrigation_sequence import DELAY_SECONDS, ValveRun, preview_sequence, audit_sequence
 from app.ha_credentials import delete_config as delete_home_assistant_config, read_config as read_stored_home_assistant_config, write_config as write_home_assistant_config
 from app.models import IrrigationSmartMapping, IrrigationStationMapping, Bed, Crop, IrrigationBedProfile, IrrigationCropProfile, IrrigationDailyReport, IrrigationSensorGroup, IrrigationWaterLedger, IrrigationValveBed, IrrigationValveZone, Planting, Variety
 
@@ -263,6 +265,43 @@ def configure_automatic_irrigation(payload: AutomaticIrrigationConfig):
             "message": "Samodejno zalivanje je vključeno." if state["enabled"] else "Samodejno zalivanje je izključeno."}
 
 
+class InvertechGatewayInput(Input):
+    """Network-only setup; must never issue Modbus writes or arm the pump."""
+    gateway_host: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}$")
+    gateway_port: int = Field(default=502, ge=1, le=65535)
+    transport: Literal["tcp", "rtuovertcp"] = "tcp"
+    slave: int = Field(default=1, ge=1, le=247)
+
+
+@router.get("/invertech/local-lease-simulation")
+def invertech_local_lease_simulation():
+    """Pure spec model for future site-local lease protocol. No network I/O."""
+    return offline_demo()
+
+
+@router.get("/invertech/safety-simulation")
+def invertech_safety_simulation():
+    """Offline deterministic review only. Never contacts HA or the garden."""
+    return all_scenarios()
+
+
+@router.get("/invertech/gateway")
+def get_invertech_gateway():
+    """Saved transport settings, not a successful live connection test."""
+    return _read_automatic_state().get("invertech_gateway")
+
+
+@router.put("/invertech/gateway")
+@_serialized_automation
+def configure_invertech_gateway(payload: InvertechGatewayInput):
+    state = _read_automatic_state()
+    if state.get("manual", {}).get("active") or (state.get("invertech") or {}).get("enabled"):
+        raise HTTPException(409, "Omrežnih nastavitev ni dovoljeno spreminjati med aktivnim krmiljenjem.")
+    state["invertech_gateway"] = payload.model_dump()
+    _write_automatic_state(state)
+    return state["invertech_gateway"]
+
+
 @router.get("/invertech/config")
 def get_invertech_config():
     return _read_automatic_state().get("invertech")
@@ -348,6 +387,8 @@ def start_manual_irrigation(payload: ManualIrrigationInput):
         raise HTTPException(409, "Ročni način je že odprt. Ne ponavljaj negotovega zagona.")
     if not state.get("invertech"):
         raise HTTPException(409, "Najprej nastavi in lokalno preizkusi Invertech.")
+    if state["invertech"].get("executor_topology") != "garden_local_ha":
+        raise HTTPException(409, "Ročni zagon je blokiran: zahtevana je dejanska lokalna HA izvedba na vrtu z neodvisno varnostno verigo.")
     config = invertech.Config.model_validate(state["invertech"])
     station = config.stations.get(payload.station)
     if not config.enabled or not config.commissioned or station is None:
@@ -461,6 +502,11 @@ def automatic_irrigation_tick(db: Session):
         return {"status": "manual_mode", "started": 0}
     if not state.get("enabled") or local_now.strftime("%H:%M") < state.get("run_after_local_time", "07:00"):
         return {"status": "disabled_or_not_due", "started": 0}
+    raw_invertech = state.get("invertech")
+    if raw_invertech and raw_invertech.get("enabled") and raw_invertech.get("executor_topology") != "garden_local_ha":
+        # Legacy configurations may have been enabled before topology was introduced.
+        # Fail before any readiness/HA calls; never issue a pump command over home WAN.
+        return {"status": "blocked", "reason": "Invertech nima potrjenega lokalnega HA izvajalnika na vrtu.", "started": 0}
     today = local_now.date()
     day_key = today.isoformat()
     runs = state.setdefault("runs", {})
@@ -909,6 +955,7 @@ def sequence_preview(payload: SequencePreviewInput, db: Session = Depends(get_db
     except ValueError as exc:
         raise HTTPException(409, "Shranjena preslikava ventilov ni veljavna za predogled.") from exc
     return {"simulation_only": True, "automatic_execution": False,
+            "safety_audit": audit_sequence(events),
             "runs": [{**asdict(run), "valve_enabled": zones[run.bed_id].enabled} for run in runs],
             "events": [asdict(event) for event in events],
             "total_seconds": events[-1].at_seconds if events else 0,
