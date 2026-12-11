@@ -30,6 +30,9 @@ class Station(Input):
 class Config(Input):
     enabled: bool = False
     commissioned: bool = False
+    # The current HA package requires HA and its independent safety chain on site.
+    # A home HA across Tailscale cannot be the local real-time pump executor.
+    executor_topology: Literal["unverified", "garden_local_ha"] = "unverified"
     gateway_host: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}$")
     gateway_port: int = Field(default=502, ge=1, le=65535)
     transport: Literal["tcp", "rtuovertcp"] = "rtuovertcp"
@@ -43,6 +46,8 @@ class Config(Input):
 
     @model_validator(mode="after")
     def safe_config(self):
+        if self.enabled and self.executor_topology != "garden_local_ha":
+            raise ValueError("Ta izvajalnik zahteva Home Assistant lokalno na vrtu z neodvisno varnostno verigo; domači HA prek 4G ni dovoljen.")
         if self.enabled and not self.commissioned:
             raise ValueError("Najprej potrdi lokalni varnostni preizkus in vezavo dovoljenja črpalke.")
         if any(s.pressure_bar > self.max_pressure_bar for s in self.stations.values()):
@@ -126,8 +131,8 @@ def fetch_states(client, base_url, headers):
 
 def submit_one(config, readiness, day_runs, persist, client, base_url, headers, now, *, pressure_bar=None):
     """One bounded local job per pass. Persist intent before sending; never retry it."""
-    if not config.enabled:
-        return {"status": "blocked", "reason": "Invertech ni omogočen.", "started": 0}
+    if not config.enabled or config.executor_topology != "garden_local_ha":
+        return {"status": "blocked", "reason": "Invertech nima potrjenega lokalnega HA izvajalnika na vrtu.", "started": 0}
     states = fetch_states(client, base_url, headers)
     # Samples can arrive during the HTTP request; validate against receipt time.
     measured = telemetry(states, datetime.now(timezone.utc))
