@@ -245,3 +245,29 @@ The inverter is not installed yet. The required next architecture work is a
 architecture with HA at home, not a WAN-based HA software watchdog.
 Any proposed executor must have verified failure response for loss of WAN,
 router, power and valve-control state before enabling live pumping.
+
+
+## Explicit HA executor topology gate (2026-12-11)
+
+The inverter configuration now stores `executor_topology`:
+`unverified` by default, or `garden_local_ha` only if a Home Assistant
+instance and its independent physical safety circuit truly operate at the
+garden. This is a hardware-topology declaration, **not** an automatically
+verified site-safety certificate. The user currently has HA **at home**,
+so their existing topology must remain `unverified`.
+
+Backend Pydantic configuration rejects `enabled: true` without
+`executor_topology: garden_local_ha`; this applies to manual HTTP calls,
+not only UI buttons. The execution adapter also checks the topology when
+dispatching irrigation. The UI disables the enable button for unverified
+topology and labels remote home HA unsafe for the current executor. Legacy
+saved configs lacking a topology field are treated as `unverified` and
+cannot stay enabled; manual migration plus a physical safety check is
+required for any old installation.
+
+The guard prevents accidental remote-HA activation but is not physical
+interlocking: a configuration checkbox cannot verify actual hardware,
+and the `garden_local_ha` option must never be selected without a real
+site-local HA and fail-deenergize safety circuit. Future garden-side
+executor support (e.g. an independent controller rather than HA) requires
+a separately reviewed protocol, hardware design and commissioning tests.
