@@ -14,6 +14,7 @@ class LocalLease:
     run_id: str | None = None
     sequence: int = -1
     deadline_ms: int = 0
+    last_now_ms: int = 0
     permission: bool = False
     fault_latched: bool = True
     motor_stop_confirmed: bool = False
@@ -72,11 +73,13 @@ def grant(state: LocalLease, *, run_id: str, sequence: int, now_ms: int,
         raise ValueError("Invalid run identity.")
     if type(valve_verified_open) is not bool or type(physical_safe) is not bool:
         raise ValueError("Safety inputs must be booleans.")
+    if now_ms < state.last_now_ms:
+        raise ValueError("Local monotonic clock must not move backward.")
     if state.fault_latched or state.permission or not valve_verified_open or not physical_safe:
         raise ValueError("Local safety preconditions not met.")
     if sequence <= state.sequence:
         raise ValueError("Replay or out-of-order command.")
-    return replace(state, run_id=run_id, sequence=sequence,
+    return replace(state, run_id=run_id, sequence=sequence, last_now_ms=now_ms,
                    deadline_ms=now_ms + lease_ms, permission=True,
                    motor_stop_confirmed=False)
 
@@ -90,6 +93,8 @@ def renew(state: LocalLease, *, run_id: str, sequence: int, now_ms: int,
         raise ValueError("Lease duration exceeds local maximum.")
     if type(valve_verified_open) is not bool or type(physical_safe) is not bool:
         raise ValueError("Safety inputs must be booleans.")
+    if now_ms < state.last_now_ms:
+        raise ValueError("Local monotonic clock must not move backward.")
     if not state.permission or state.fault_latched or state.run_id != run_id:
         raise ValueError("No matching active local run.")
     if sequence <= state.sequence:
@@ -98,7 +103,7 @@ def renew(state: LocalLease, *, run_id: str, sequence: int, now_ms: int,
         raise ValueError("Expired permission cannot be renewed.")
     if not valve_verified_open or not physical_safe:
         raise ValueError("Local safety preconditions not met.")
-    return replace(state, sequence=sequence, deadline_ms=now_ms + lease_ms)
+    return replace(state, sequence=sequence, last_now_ms=now_ms, deadline_ms=now_ms + lease_ms)
 
 
 def tick(state: LocalLease, *, now_ms: int, valve_verified_open: bool,
@@ -106,9 +111,12 @@ def tick(state: LocalLease, *, now_ms: int, valve_verified_open: bool,
     """Independent local timeout/fault input: never assumes safe WAN delivery."""
     if not _valid_clock(now_ms) or type(valve_verified_open) is not bool or type(physical_safe) is not bool:
         raise ValueError("Invalid clock or physical feedback.")
-    if state.permission and (now_ms >= state.deadline_ms or not physical_safe or not valve_verified_open):
+    if now_ms < state.last_now_ms:
         return fault(state)
-    return state
+    current = replace(state, last_now_ms=now_ms)
+    if current.permission and (now_ms >= current.deadline_ms or not physical_safe or not valve_verified_open):
+        return fault(current)
+    return current
 
 
 def request_stop(state: LocalLease) -> LocalLease:
