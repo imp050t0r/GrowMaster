@@ -51,3 +51,16 @@ export function invertechPayload(form) {
 export function waveshareCForm(form) {
   return {...form, gateway_port: "502", transport: "tcp", commissioned: false};
 }
+
+/** Copy network-only settings into the commissioning form without arming hardware. */
+export function applyGatewayToInvertech(form, gateway) {
+  if (!gateway) return {...form, commissioned: false};
+  return {
+    ...form,
+    gateway_host: gateway.gateway_host,
+    gateway_port: String(gateway.gateway_port),
+    transport: gateway.transport,
+    slave: String(gateway.slave),
+    commissioned: false,
+  };
+}
