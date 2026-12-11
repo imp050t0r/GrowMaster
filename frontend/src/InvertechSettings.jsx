@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from "react";
 import {apiRequest} from "./platform";
-import {invertechForm, invertechPayload, waveshareCForm} from "./invertechSettings.js";
+import {invertechForm, invertechPayload, waveshareCForm, applyGatewayToInvertech} from "./invertechSettings.js";
 
 export function InvertechSettings({haConfigured}) {
   const [saved, setSaved] = useState(null), [form, setForm] = useState(() => invertechForm(null));
@@ -104,6 +104,11 @@ export function InvertechSettings({haConfigured}) {
           <legend>Povezava na lokaciji namakanja</legend>
           <p>Waveshare RS485 TO ETH (C) je prehod Modbus TCP → RTU. Za njegovo uporabo izberi TCP in vrata 502. Uspešen omrežni test še ne pomeni delujočega RS485 ali nameščenega frekvenčnika.</p>
           <button type="button" className="secondary-button" onClick={() => {setForm(current => waveshareCForm(current)); setMessage("Izbran Waveshare (C): Modbus TCP, vrata 502. Vnesi njegov IP. Integracija ostane brez potrditve zagona."); setSnapshot(null);}} disabled={busy || loading || !loaded}>NASTAVI WAVESHARE (C)</button>
+          <button type="button" className="secondary-button" disabled={busy || loading || !loaded || !gatewaySaved}
+            onClick={() => {setForm(current => applyGatewayToInvertech(current, gateway)); setSnapshot(null);
+              setMessage("Naslov in Modbus nastavitve so prenesene v obrazec Invertech. Varnostnega preizkusa to ne potrdi; črpalka ostane izključena.");}}>
+            PRENESI SHRANJENE NASTAVITVE WAVESHARE
+          </button>
           {field("gateway_host", "Naslov pretvornika RS485–Ethernet", {maxLength: 253, placeholder: "192.168.8.254"})}
           {field("gateway_port", "Vrata", {type: "number", min: 1, max: 65535, step: 1})}
           <label>Vrsta pretvornika<select value={form.transport} onChange={e => change("transport", e.target.value)}><option value="rtuovertcp">Prosojni RS485–Ethernet (RTU over TCP)</option><option value="tcp">Prehod Modbus TCP → RTU</option></select></label>
