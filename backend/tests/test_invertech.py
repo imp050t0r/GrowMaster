@@ -264,3 +264,39 @@ def test_heartbeat_stops_when_disabled_or_local_package_differs(config, monkeypa
     monkeypatch.setattr(routes.httpx, "Client", lambda **kw: original(transport=httpx.MockTransport(request), **kw))
     routes._invertech_heartbeat_safely()
     assert len(posts) == expected
+
+
+def test_gateway_can_be_configured_before_hardware_without_enabling_irrigation(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import irrigation_routes as routes
+    monkeypatch.setenv("GROWMASTER_DATA_ROOT", str(tmp_path))
+    app = FastAPI()
+    app.include_router(routes.router)
+    with TestClient(app) as client:
+        assert client.get("/api/irrigation/invertech/gateway").json() is None
+        payload = {"gateway_host": "192.168.8.254", "gateway_port": 502,
+                   "transport": "tcp", "slave": 1}
+        response = client.put("/api/irrigation/invertech/gateway", json=payload)
+        assert response.status_code == 200 and response.json() == payload
+        assert client.get("/api/irrigation/invertech/gateway").json() == payload
+        assert client.get("/api/irrigation/invertech/config").json() is None
+        assert client.get("/api/irrigation/automatic-irrigation").json()["enabled"] is False
+        assert client.put("/api/irrigation/invertech/gateway", json={
+            **payload, "gateway_port": 0}).status_code == 422
+
+
+def test_gateway_setup_cannot_change_active_inverter_or_manual_session(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import irrigation_routes as routes
+    monkeypatch.setenv("GROWMASTER_DATA_ROOT", str(tmp_path))
+    app = FastAPI()
+    app.include_router(routes.router)
+    payload = {"gateway_host": "192.168.8.254", "gateway_port": 502,
+               "transport": "tcp", "slave": 1}
+    with TestClient(app) as client:
+        routes._write_automatic_state({"invertech": {"enabled": True}})
+        assert client.put("/api/irrigation/invertech/gateway", json=payload).status_code == 409
+        routes._write_automatic_state({"manual": {"active": True}})
+        assert client.put("/api/irrigation/invertech/gateway", json=payload).status_code == 409
