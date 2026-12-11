@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.database import SessionLocal, get_db
 from app import invertech
 from app.irrigation_safety_simulator import all_scenarios
+from app.irrigation_local_lease import offline_demo
 from app.invertech_package import ha_package as invertech_package
 from app.irrigation_sequence import DELAY_SECONDS, ValveRun, preview_sequence, audit_sequence
 from app.ha_credentials import delete_config as delete_home_assistant_config, read_config as read_stored_home_assistant_config, write_config as write_home_assistant_config
@@ -270,6 +271,12 @@ class InvertechGatewayInput(Input):
     gateway_port: int = Field(default=502, ge=1, le=65535)
     transport: Literal["tcp", "rtuovertcp"] = "tcp"
     slave: int = Field(default=1, ge=1, le=247)
+
+
+@router.get("/invertech/local-lease-simulation")
+def invertech_local_lease_simulation():
+    """Pure spec model for future site-local lease protocol. No network I/O."""
+    return offline_demo()
 
 
 @router.get("/invertech/safety-simulation")
