@@ -6,6 +6,8 @@ export function InvertechSettings({haConfigured}) {
   const [saved, setSaved] = useState(null), [form, setForm] = useState(() => invertechForm(null));
   const [loading, setLoading] = useState(true), [loaded, setLoaded] = useState(false), [busy, setBusy] = useState(false);
   const [error, setError] = useState(""), [message, setMessage] = useState(""), [snapshot, setSnapshot] = useState(null);
+  const [gateway, setGateway] = useState({gateway_host: "192.168.8.254", gateway_port: "502", transport: "tcp", slave: "1"});
+  const [gatewaySaved, setGatewaySaved] = useState(false);
   const dirty = JSON.stringify(form) !== JSON.stringify(invertechForm(saved));
   async function load() {
     setLoading(true); setError("");
@@ -17,8 +19,25 @@ export function InvertechSettings({haConfigured}) {
     apiRequest("/api/irrigation/invertech/config").then(value => {
       if (!closed) {setSaved(value); setForm(invertechForm(value)); setLoaded(true);}
     }).catch(e => {if (!closed) setError(e.message);}).finally(() => {if (!closed) setLoading(false);});
+    apiRequest("/api/irrigation/invertech/gateway").then(value => {
+      if (!closed && value) {setGateway({gateway_host: value.gateway_host, gateway_port: String(value.gateway_port), transport: value.transport, slave: String(value.slave)}); setGatewaySaved(true);}
+    }).catch(e => {if (!closed) setError(e.message);});
     return () => {closed = true;};
   }, []);
+  function saveGateway(event) {
+    event.preventDefault();
+    action(async () => {
+      const host = gateway.gateway_host.trim(), port = Number(gateway.gateway_port), slave = Number(gateway.slave);
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}$/.test(host) ||
+        !Number.isInteger(port) || port < 1 || port > 65535 ||
+        !Number.isInteger(slave) || slave < 1 || slave > 247 ||
+        !["tcp", "rtuovertcp"].includes(gateway.transport)) throw new Error("Preveri naslov, vrata, protokol in Modbus ID.");
+      await apiRequest("/api/irrigation/invertech/gateway", {method: "PUT",
+        body: JSON.stringify({gateway_host: host, gateway_port: port, transport: gateway.transport, slave})});
+      setGatewaySaved(true);
+      setMessage("Omrežne nastavitve so shranjene. To NI test Modbus povezave in ne omogoči črpalke.");
+    });
+  }
   function change(key, value) {
     setForm(current => ({...current, [key]: value, commissioned: key === "commissioned" ? value : false}));
     setMessage(""); setSnapshot(null);
@@ -64,6 +83,20 @@ export function InvertechSettings({haConfigured}) {
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     {!loaded && !loading && <button type="button" className="secondary-button" onClick={load}>PONOVI BRANJE NASTAVITEV</button>}
     {saved?.enabled && <button type="button" className="secondary-button" disabled={busy || loading} onClick={toggle}>IZKLJUČI INVERTECH</button>}
+    <form onSubmit={saveGateway} className="planning-form" aria-label="Priprava omrežja Waveshare">
+      <fieldset disabled={busy || saved?.enabled}>
+        <legend>Waveshare (C) – priprava povezave, brez frekvenčnika</legend>
+        <p>Potrjen je bil samo dostop TCP do 192.168.8.254:502. Frekvenčnik še ni nameščen. Te nastavitve se shranijo ločeno in ne aktivirajo avtomatike.</p>
+        <label>IP pretvornika<input required value={gateway.gateway_host} onChange={e => {setGateway({...gateway, gateway_host: e.target.value});setGatewaySaved(false);}}/></label>
+        <label>TCP vrata<input required type="number" min="1" max="65535" value={gateway.gateway_port} onChange={e => {setGateway({...gateway, gateway_port: e.target.value});setGatewaySaved(false);}}/></label>
+        <label>Prenos<select value={gateway.transport} onChange={e => {setGateway({...gateway, transport: e.target.value});setGatewaySaved(false);}}>
+          <option value="tcp">Modbus TCP → RTU (Waveshare C)</option><option value="rtuovertcp">RTU over TCP</option>
+        </select></label>
+        <label>Modbus naslov inverterja (za pozneje)<input required type="number" min="1" max="247" value={gateway.slave} onChange={e => {setGateway({...gateway, slave: e.target.value});setGatewaySaved(false);}}/></label>
+        <button type="submit" className="secondary-button">SHRANI SAMO OMREŽNE NASTAVITVE</button>
+        <p role="status">{gatewaySaved ? "Omrežne nastavitve so shranjene; povezava RS485 ni preizkušena." : "Omrežne nastavitve niso potrjeno shranjene."}</p>
+      </fieldset>
+    </form>
     <details>
       <summary>Povezava, varnost in ventili</summary>
       <form onSubmit={save}>
