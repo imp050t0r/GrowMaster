@@ -23,7 +23,7 @@ from app.database import SessionLocal, get_db
 from app import invertech
 from app.irrigation_safety_simulator import all_scenarios
 from app.invertech_package import ha_package as invertech_package
-from app.irrigation_sequence import DELAY_SECONDS, ValveRun, preview_sequence
+from app.irrigation_sequence import DELAY_SECONDS, ValveRun, preview_sequence, audit_sequence
 from app.ha_credentials import delete_config as delete_home_assistant_config, read_config as read_stored_home_assistant_config, write_config as write_home_assistant_config
 from app.models import IrrigationSmartMapping, IrrigationStationMapping, Bed, Crop, IrrigationBedProfile, IrrigationCropProfile, IrrigationDailyReport, IrrigationSensorGroup, IrrigationWaterLedger, IrrigationValveBed, IrrigationValveZone, Planting, Variety
 
@@ -943,6 +943,7 @@ def sequence_preview(payload: SequencePreviewInput, db: Session = Depends(get_db
     except ValueError as exc:
         raise HTTPException(409, "Shranjena preslikava ventilov ni veljavna za predogled.") from exc
     return {"simulation_only": True, "automatic_execution": False,
+            "safety_audit": audit_sequence(events),
             "runs": [{**asdict(run), "valve_enabled": zones[run.bed_id].enabled} for run in runs],
             "events": [asdict(event) for event in events],
             "total_seconds": events[-1].at_seconds if events else 0,
