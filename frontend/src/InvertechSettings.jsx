@@ -114,6 +114,13 @@ export function InvertechSettings({haConfigured}) {
           <label>Vrsta pretvornika<select value={form.transport} onChange={e => change("transport", e.target.value)}><option value="rtuovertcp">Prosojni RS485–Ethernet (RTU over TCP)</option><option value="tcp">Prehod Modbus TCP → RTU</option></select></label>
           {field("slave", "Naslov Modbus inverterja", {type: "number", min: 1, max: 247, step: 1})}
           {field("max_pressure_bar", "Največji dovoljeni tlak (bar)", {type: "number", min: 0.1, max: 999.9, step: 0.1})}
+          <label>Lokacija varnostnega izvajalnika
+            <select value={form.executor_topology} onChange={e => change("executor_topology", e.target.value)}>
+              <option value="unverified">HA doma / lokalni izvajalnik še ni preverjen – blokirano</option>
+              <option value="garden_local_ha">Home Assistant dejansko na vrtu z neodvisno fizično varnostno verigo</option>
+            </select>
+          </label>
+          {form.executor_topology !== "garden_local_ha" && <p role="status">Zagon Invertech je blokiran. Trenutna arhitektura s HA doma zahteva ločeno lokalno varnostno rešitev na vrtu.</p>}
           {field("pump_enable_entity", "Lokalno dovoljenje črpalke v HA", {placeholder: "switch.pump_permission"})}
           {field("safety_ready_entity", "Senzor fizične varnostne verige v HA", {placeholder: "binary_sensor.wired_safety"})}
           {field("controller1", "Prvi krmilnik OpenSprinkler v HA", {placeholder: "switch.controller_enabled"})}
@@ -142,8 +149,8 @@ export function InvertechSettings({haConfigured}) {
     </details>
     <button type="button" className="secondary-button" disabled={busy || !saved || dirty} onClick={download}>PRENESI PAKET HOME ASSISTANT</button>
     <button type="button" className="secondary-button" disabled={busy || !haConfigured} onClick={readStatus}>PREBERI MERITVE IN ALARME</button>
-    {!saved?.enabled && <button type="button" className="primary-button" disabled={busy || !saved?.commissioned || dirty || !haConfigured} onClick={toggle}>VKLJUČI INVERTECH</button>}
-    <p>Vključitev zahteva shranjene, lokalno preizkušene nastavitve in nameščen ustrezen paket HA. Napako ponastaviš lokalno v HA. Izključitev ni izklop v sili.</p>
+    {!saved?.enabled && <button type="button" className="primary-button" disabled={busy || !saved?.commissioned || saved?.executor_topology !== "garden_local_ha" || dirty || !haConfigured} onClick={toggle}>VKLJUČI INVERTECH</button>}
+    <p>Vključitev je mogoča samo za dejansko lokalni HA na vrtu z neodvisno fizično varnostno verigo. Domači HA prek Tailscale ni lokalni varnostni izvajalnik. Vključitev zahteva shranjene, lokalno preizkušene nastavitve in nameščen ustrezen paket HA. Napako ponastaviš lokalno v HA. Izključitev ni izklop v sili.</p>
     {snapshot && <article aria-label="Meritve Invertech"><h4>Posnetek meritev · {snapshot.at}</h4>
       <dl>{[["pressure_bar", "Tlak", "bar"], ["setpoint_bar", "Potrjeni nastavljeni tlak", "bar"], ["current_a", "Tok", "A"], ["frequency_hz", "Frekvenca", "Hz"], ["power_w", "Moč", "W"], ["status", "Koda stanja", ""], ["alarm_bits", "Alarmi (bitna maska)", ""]].map(([key, label, unit]) => <React.Fragment key={key}><dt>{label}</dt><dd>{snapshot.values[key]} {unit}</dd></React.Fragment>)}</dl>
       <p>P024: {snapshot.values.eeprom_off ? "OFF" : "ON"}. {snapshot.values.alarm_bits ? "Prisoten je alarm." : "V posnetku ni aktivnih alarmov."}</p>
