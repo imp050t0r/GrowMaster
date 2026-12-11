@@ -318,3 +318,24 @@ def test_legacy_config_without_executor_topology_is_locked_by_default(config):
         Config.model_validate(settings)
     settings["enabled"] = False
     assert Config.model_validate(settings).executor_topology == "unverified"
+
+
+
+@pytest.mark.parametrize("topology", [None, "unverified"])
+def test_legacy_or_home_ha_invertech_never_runs_automatic_tick(config, monkeypatch, tmp_path, topology):
+    from app import irrigation_routes as routes
+    monkeypatch.setenv("GROWMASTER_DATA_ROOT", str(tmp_path))
+    setting = config.model_dump()
+    if topology is None:
+        setting.pop("executor_topology")
+    else:
+        setting["executor_topology"] = topology
+    routes._write_automatic_state({"enabled": True, "run_after_local_time": "00:00",
+                                   "runs": {}, "invertech": setting})
+    def forbidden(*args, **kwargs):
+        pytest.fail("No readiness calculation or network request before remote HA safety block")
+    monkeypatch.setattr(routes, "daily_readiness", forbidden)
+    monkeypatch.setattr(routes.httpx, "Client", forbidden)
+    result = routes.automatic_irrigation_tick(None)
+    assert result["status"] == "blocked"
+    assert result["started"] == 0
