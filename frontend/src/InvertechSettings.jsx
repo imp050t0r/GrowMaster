@@ -8,6 +8,7 @@ export function InvertechSettings({haConfigured}) {
   const [error, setError] = useState(""), [message, setMessage] = useState(""), [snapshot, setSnapshot] = useState(null);
   const [gateway, setGateway] = useState({gateway_host: "192.168.8.254", gateway_port: "502", transport: "tcp", slave: "1"});
   const [gatewaySaved, setGatewaySaved] = useState(false);
+  const [safetySimulation, setSafetySimulation] = useState(null);
   const dirty = JSON.stringify(form) !== JSON.stringify(invertechForm(saved));
   async function load() {
     setLoading(true); setError("");
@@ -68,6 +69,14 @@ export function InvertechSettings({haConfigured}) {
       const link = document.createElement("a"); link.href = url; link.download = "growmaster_invertech.yaml";
       document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       setMessage("Paket je pripravljen za prenos. Namesti ga v lokalni Home Assistant; prenos ga ne namesti.");
+    });
+  }
+  function simulateSafety() {
+    setSafetySimulation(null);
+    action(async () => {
+      const result = await apiRequest("/api/irrigation/invertech/safety-simulation");
+      setSafetySimulation(result);
+      setMessage("Simulacija je izvedena brez komunikacije z napravami. To NI fizični varnostni preizkus.");
     });
   }
   function readStatus() {
@@ -146,6 +155,20 @@ export function InvertechSettings({haConfigured}) {
         {dirty && <p>Neshranjene spremembe. Shranitev izključi integracijo; sprememba povezav ali omejitev zahteva nov paket HA in ponovno preverbo.</p>}
         <button className="secondary-button" disabled={busy || loading || !loaded || !dirty}>SHRANI NASTAVITVE</button>
       </form>
+    </details>
+    <details className="irrigation-section">
+      <summary>Simulacija varnosti (brez naprav)</summary>
+      <p>Preizkus predvidene logike ob izpadu WAN/Tailscale, signala ventila, prekoračitvi tlaka, suhem teku in nepotrjeni zaustavitvi motorja. Izvedba ničesar ne vklopi in ne preverja dejanske elektronike.</p>
+      <button type="button" className="secondary-button" disabled={busy} onClick={simulateSafety}>ZAŽENI SIMULACIJO VARNOSTI</button>
+      {safetySimulation && <div role="status">
+        <p><strong>{safetySimulation.scenarios.filter(x=>x.passed_contract).length} / {safetySimulation.scenarios.length}</strong> predvidenih odzivov ustreza programskemu modelu. Fizični preizkus: <strong>NI OPRAVLJEN</strong>.</p>
+        <ul>{safetySimulation.scenarios.map(result => <li key={result.scenario}>
+          {result.scenario}: {result.passed_contract ? "model skladen" : "model ni skladen"}.
+          Odvzem dovoljenja: {result.trace[1]?.permission ? "NE" : "DA"}.
+          Končni model motorja: {result.trace.at(-1)?.measured_frequency_hz} Hz.
+        </li>)}</ul>
+        <p>{safetySimulation.scenarios[0]?.warning}</p>
+      </div>}
     </details>
     <button type="button" className="secondary-button" disabled={busy || !saved || dirty} onClick={download}>PRENESI PAKET HOME ASSISTANT</button>
     <button type="button" className="secondary-button" disabled={busy || !haConfigured} onClick={readStatus}>PREBERI MERITVE IN ALARME</button>
