@@ -194,3 +194,30 @@ using this version: an older package blocks both dispatch and heartbeat renewal.
 This deliberately fails closed; deploy while irrigation is idle. No device,
 Home Assistant installation or live database was modified by these source edits.
 Hardware commissioning and HA configuration validation remain required.
+
+
+## Waveshare RS485 TO ETH (C) pre-installation (2026-12-11)
+
+The garden's Waveshare RS485 TO ETH (C) was reported reachable from the
+home Home Assistant on `192.168.8.254:502` (TCP connection exit code 0).
+This verifies network reachability **only**, not Modbus RTU responses.
+The ZDS Invertech 1150 has **not yet been installed**.
+
+For the Waveshare C, set TCP Server, Modbus TCP to RTU, TCP port 502,
+9600 baud, 8 data bits, no parity, 1 stop bit, and the actual gateway IP.
+Select `tcp` rather than `rtuovertcp` in GrowMaster. The UI offers a
+Waveshare C shortcut that changes the transport and port, preserves the
+entered address and stations, and clears commissioning approval. It does not
+contact the gateway, save settings, arm the inverter or change HA.
+
+**Safety architecture discrepancy requiring hardware design:** the user's
+existing Home Assistant runs at home on Raspberry Pi 4, while the garden
+router/OpenSprinkler/Waveshare are at another site over 4G/Tailscale.
+The implemented HA watchdog and pump-permission executor were designed for
+a **local garden HA**, and therefore must **not** be enabled against the remote
+home HA as a substitute for an independent garden-side safety controller.
+A suitable physically independent local watchdog/interlock and valve/pump
+stop strategy must be designed, installed and tested before commissioning.
+Until then keep `enabled: false`, `commissioned: false`; do not install
+the generated package as an active pump controller. Any future safe local
+executor must be verified before enabling automatic or manual irrigation.
