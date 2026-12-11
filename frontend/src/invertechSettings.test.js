@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {invertechForm, invertechPayload} from "./invertechSettings.js";
+import {invertechForm, invertechPayload, waveshareCForm} from "./invertechSettings.js";
 
 const config = {enabled: true, commissioned: true, gateway_host: "192.168.10.20", gateway_port: 502,
   transport: "rtuovertcp", slave: 1, pump_enable_entity: "switch.pump", safety_ready_entity: "binary_sensor.safety",
@@ -59,4 +59,20 @@ test("entity domains and Modbus address are validated", () => {
   for (const patch of [{safety_ready_entity: "switch.safety"}, {slave: "248"}, {slave: "1.5"}, {gateway_port: "0"}]) {
     assert.throws(() => invertechPayload({...invertechForm(config), ...patch}));
   }
+});
+
+test("new gateway defaults to real Modbus TCP but cannot commission itself", () => {
+  const form = invertechForm(null);
+  assert.equal(form.transport, "tcp");
+  assert.equal(form.commissioned, false);
+});
+test("Waveshare C preset retains host and stations but requires fresh commissioning", () => {
+  const form = invertechForm(config);
+  const preset = waveshareCForm({...form, gateway_host: "192.168.8.254", gateway_port: "4196"});
+  assert.equal(preset.gateway_host, "192.168.8.254");
+  assert.equal(preset.gateway_port, "502");
+  assert.equal(preset.transport, "tcp");
+  assert.equal(preset.commissioned, false);
+  assert.deepEqual(preset.stations, form.stations);
+  assert.equal(invertechPayload(preset).enabled, false);
 });
