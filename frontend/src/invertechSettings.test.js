@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {invertechForm, invertechPayload, waveshareCForm, applyGatewayToInvertech} from "./invertechSettings.js";
 
-const config = {enabled: true, commissioned: true, gateway_host: "192.168.10.20", gateway_port: 502,
+const config = {enabled: true, commissioned: true, executor_topology: "garden_local_ha", gateway_host: "192.168.10.20", gateway_port: 502,
   transport: "rtuovertcp", slave: 1, pump_enable_entity: "switch.pump", safety_ready_entity: "binary_sensor.safety",
   controller_entities: ["switch.controller"], max_pressure_bar: 3,
   stations: {"switch.bed_1": {running_entity: "binary_sensor.bed_1", pressure_bar: 2.5, max_run_seconds: 3600}}};
@@ -89,4 +89,16 @@ test("saved gateway pre-fills full Invertech form without changing safety mappin
   assert.equal(updated.commissioned, false);
   assert.deepEqual(updated.stations, full.stations);
   assert.equal(invertechPayload(updated).enabled, false);
+});
+
+test("home HA topology remains unverified and is never silently confirmed", () => {
+  const full = invertechForm(null);
+  assert.equal(full.executor_topology, "unverified");
+  assert.equal(full.commissioned, false);
+  const preset = waveshareCForm({...invertechForm(config), executor_topology: "unverified"});
+  assert.equal(preset.executor_topology, "unverified");
+  assert.equal(preset.commissioned, false);
+  const payload = invertechPayload(preset);
+  assert.equal(payload.enabled, false);
+  assert.equal(payload.executor_topology, "unverified");
 });
