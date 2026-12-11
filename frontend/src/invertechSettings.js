@@ -1,7 +1,7 @@
 export function invertechForm(config) {
   return {
     gateway_host: config?.gateway_host || "", gateway_port: String(config?.gateway_port ?? 502),
-    transport: config?.transport || "rtuovertcp", slave: String(config?.slave ?? 1),
+    transport: config?.transport || "tcp", slave: String(config?.slave ?? 1),
     pump_enable_entity: config?.pump_enable_entity || "", safety_ready_entity: config?.safety_ready_entity || "",
     controller1: config?.controller_entities?.[0] || "", controller2: config?.controller_entities?.[1] || "",
     max_pressure_bar: String(config?.max_pressure_bar ?? ""), commissioned: config?.commissioned === true,
@@ -45,4 +45,9 @@ export function invertechPayload(form) {
     transport: form.transport, slave: number(form.slave, 1, 247, true),
     pump_enable_entity: permission, safety_ready_entity: entity(form.safety_ready_entity, "binary_sensor"),
     controller_entities: controllers, max_pressure_bar: maximum, stations};
+}
+
+/** Select Modbus TCP-to-RTU for Waveshare RS485 TO ETH (C); never arm the pump. */
+export function waveshareCForm(form) {
+  return {...form, gateway_port: "502", transport: "tcp", commissioned: false};
 }
