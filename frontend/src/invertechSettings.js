@@ -5,6 +5,7 @@ export function invertechForm(config) {
     pump_enable_entity: config?.pump_enable_entity || "", safety_ready_entity: config?.safety_ready_entity || "",
     controller1: config?.controller_entities?.[0] || "", controller2: config?.controller_entities?.[1] || "",
     max_pressure_bar: String(config?.max_pressure_bar ?? ""), commissioned: config?.commissioned === true,
+    executor_topology: config?.executor_topology || "unverified",
     stations: Object.entries(config?.stations || {}).map(([entity, s]) => ({entity,
       running_entity: s.running_entity, pressure_bar: String(s.pressure_bar), max_run_seconds: String(s.max_run_seconds)})),
   };
@@ -24,6 +25,9 @@ export function invertechPayload(form) {
     if (id.length > 150 || !new RegExp(`^${domain}\\.[a-z0-9_]+$`).test(id)) throw new Error(`Vnesi veljavno oznako ${domain}.… iz Home Assistanta.`);
     return id;
   };
+  if (!["unverified", "garden_local_ha"].includes(form.executor_topology || "unverified")) {
+    throw new Error("Neveljavna lokacija izvajalnika črpalke.");
+  }
   if (!form.gateway_host.trim()) throw new Error("Vnesi naslov pretvornika RS485–Ethernet.");
   if (!form.stations.length || form.stations.length > 100) throw new Error("Dodaj od 1 do 100 ventilov.");
   const maximum = number(form.max_pressure_bar, 0.1, 999.9);
@@ -41,6 +45,7 @@ export function invertechPayload(form) {
   const permission = entity(form.pump_enable_entity, "switch");
   if (Object.hasOwn(stations, permission) || controllers.includes(permission)) throw new Error("Dovoljenje črpalke mora biti ločeno od ventilov in krmilnikov.");
   return {enabled: false, commissioned: form.commissioned === true,
+    executor_topology: form.executor_topology || "unverified",
     gateway_host: form.gateway_host.trim(), gateway_port: number(form.gateway_port, 1, 65535, true),
     transport: form.transport, slave: number(form.slave, 1, 247, true),
     pump_enable_entity: permission, safety_ready_entity: entity(form.safety_ready_entity, "binary_sensor"),
