@@ -221,3 +221,27 @@ stop strategy must be designed, installed and tested before commissioning.
 Until then keep `enabled: false`, `commissioned: false`; do not install
 the generated package as an active pump controller. Any future safe local
 executor must be verified before enabling automatic or manual irrigation.
+
+
+## GrowMaster passive gateway setup (PR #91)
+
+`GET /api/irrigation/invertech/gateway` reads separately stored gateway
+settings. `PUT /api/irrigation/invertech/gateway` validates and saves the
+gateway host, TCP port, `tcp`/`rtuovertcp` transport and slave ID. It
+does **not** make a socket connection, read a Modbus register, modify the
+full inverter configuration, install a package, start a valve or authorize a
+pump. An active inverter configuration or active manual run blocks editing
+these passive connection settings.
+
+The new UI panel starts with the user's reported `192.168.8.254:502` and
+the `tcp` transport, but explicitly distinguishes suggested form values
+from **saved** settings. After saving, the user can transfer the settings
+to the full inverter setup form. That action clears `commissioned`, does
+not save the full form or enable execution, and leaves existing valve and
+physical safety mappings untouched.
+
+The inverter is not installed yet. The required next architecture work is a
+**physically independent garden-side safety executor** for a network
+architecture with HA at home, not a WAN-based HA software watchdog.
+Any proposed executor must have verified failure response for loss of WAN,
+router, power and valve-control state before enabling live pumping.
