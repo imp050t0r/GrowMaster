@@ -296,3 +296,40 @@ relay actions. Passing a simulation is not commissioning evidence and
 does not bypass `executor_topology: unverified`. A separate designed
 and independently tested garden-side hardware interlock remains
 mandatory; track this work in issue #92.
+
+
+## Future garden-local bounded lease contract (offline model, 2026-12-11)
+
+The new pure-Python `backend/app/irrigation_local_lease.py` defines a
+**specification model**, not an operational controller. It starts with
+pump permission inhibited and a latched fault. Only a hypothetical
+independent local authorized reset with safe physical inputs and
+confirmed zero motor frequency can clear the latch. A grant requires
+a verified open valve, safe physical interlock, unique run ID,
+monotonically increasing command sequence and a lease limited to
+30 seconds. Renewals require the *same* run ID, a strictly newer
+sequence and an unexpired lease. A local timeout or loss of physical
+safety/valve feedback revokes pump permission and latches a fault.
+Merely reconnecting must not restore pumping. A stop request never
+asserts that the motor has actually stopped; that requires separate
+fresh local zero-frequency feedback.
+
+`GET /api/irrigation/invertech/local-lease-simulation` and the
+Invertech screen demonstrate an offline grant, renewal, replay
+rejection, WAN-expiry and reconnect rejection. **They never contact
+HA, Waveshare, OpenSprinkler or inverter.** The 30-second limit is
+a *simulation contract* for later hardware selection, not evidence
+that the present irrigation system has any independent local timer.
+Because the model lives in the GrowMaster backend rather than a
+garden-side safety controller, it cannot provide site-local
+fail-safe behavior as-is.
+
+Physical implementation still needs a truly independent
+fail-deenergize contactor/drive-enable interlock, watchdog driven
+on the garden side, robust local monotonic clock, network
+authentication, fixed station/pressure/run limits, pressure/flow
+monitoring, hardware timeouts, inverter-compatible wiring and
+on-site fault-injection commissioning. Site-local verification
+must include loss of WAN/Tailscale, OpenWrt power, local controller
+failure, valve state feedback and pump run-on. Until then keep
+`executor_topology: unverified` and never enable pump execution.
