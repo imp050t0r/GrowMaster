@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from "react";
 import {apiRequest} from "./platform";
-import {invertechForm, invertechPayload} from "./invertechSettings.js";
+import {invertechForm, invertechPayload, waveshareCForm} from "./invertechSettings.js";
 
 export function InvertechSettings({haConfigured}) {
   const [saved, setSaved] = useState(null), [form, setForm] = useState(() => invertechForm(null));
@@ -58,7 +58,8 @@ export function InvertechSettings({haConfigured}) {
   const field = (key, label, options = {}) => <label>{label}<input required maxLength={150} {...options} value={form[key]} onChange={e => change(key, e.target.value)}/></label>;
   return <section className="irrigation-automation" aria-label="ZDS Invertech 1150">
     <h3>ZDS Invertech 1150</h3>
-    <p>GrowMaster določa namakanje. Lokalni Home Assistant upravlja tlak, črpalko in ventile ter prekine izvedbo ob izgubi povezave.</p>
+    <p>GrowMaster določa namakanje. Izvedba črpalke in varnostni nadzor morata delovati lokalno na vrtu tudi ob izpadu 4G/Tailscale; Home Assistant samo na domači lokaciji za to ne zadostuje.</p>
+    <p>Če Invertech še ni nameščen, pripravi samo omrežno povezavo. Ne potrjuj lokalnega varnostnega preizkusa in ne vklapljaj izvajanja.</p>
     <p>Shranjeno stanje: <strong>{loading ? "Nalagam …" : !loaded ? "Ni prebrano" : saved?.enabled ? "VKLJUČENO" : "IZKLJUČENO"}</strong></p>
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     {!loaded && !loading && <button type="button" className="secondary-button" onClick={load}>PONOVI BRANJE NASTAVITEV</button>}
@@ -68,7 +69,9 @@ export function InvertechSettings({haConfigured}) {
       <form onSubmit={save}>
         <fieldset disabled={busy || loading || !loaded} className="planning-form">
           <legend>Povezava na lokaciji namakanja</legend>
-          {field("gateway_host", "Naslov pretvornika RS485–Ethernet", {maxLength: 253, placeholder: "192.168.10.20"})}
+          <p>Waveshare RS485 TO ETH (C) je prehod Modbus TCP → RTU. Za njegovo uporabo izberi TCP in vrata 502. Uspešen omrežni test še ne pomeni delujočega RS485 ali nameščenega frekvenčnika.</p>
+          <button type="button" className="secondary-button" onClick={() => {setForm(current => waveshareCForm(current)); setMessage("Izbran Waveshare (C): Modbus TCP, vrata 502. Vnesi njegov IP. Integracija ostane brez potrditve zagona."); setSnapshot(null);}} disabled={busy || loading || !loaded}>NASTAVI WAVESHARE (C)</button>
+          {field("gateway_host", "Naslov pretvornika RS485–Ethernet", {maxLength: 253, placeholder: "192.168.8.254"})}
           {field("gateway_port", "Vrata", {type: "number", min: 1, max: 65535, step: 1})}
           <label>Vrsta pretvornika<select value={form.transport} onChange={e => change("transport", e.target.value)}><option value="rtuovertcp">Prosojni RS485–Ethernet (RTU over TCP)</option><option value="tcp">Prehod Modbus TCP → RTU</option></select></label>
           {field("slave", "Naslov Modbus inverterja", {type: "number", min: 1, max: 247, step: 1})}
