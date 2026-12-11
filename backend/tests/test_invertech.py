@@ -11,7 +11,7 @@ from app.invertech_package import ha_package
 
 @pytest.fixture
 def config():
-    return Config(enabled=True, commissioned=True, gateway_host="192.168.10.20",
+    return Config(enabled=True, commissioned=True, executor_topology="garden_local_ha", gateway_host="192.168.10.20",
         pump_enable_entity="switch.pump_permission", safety_ready_entity="binary_sensor.wired_safety",
         controller_entities=["switch.controller"], max_pressure_bar=3.0,
         stations={"switch.bed_1": {"running_entity": "binary_sensor.bed_1_running",
@@ -300,3 +300,21 @@ def test_gateway_setup_cannot_change_active_inverter_or_manual_session(monkeypat
         assert client.put("/api/irrigation/invertech/gateway", json=payload).status_code == 409
         routes._write_automatic_state({"manual": {"active": True}})
         assert client.put("/api/irrigation/invertech/gateway", json=payload).status_code == 409
+
+
+def test_remote_home_ha_cannot_arm_invertech_even_when_commissioned(config):
+    settings = config.model_dump()
+    settings["executor_topology"] = "unverified"
+    with pytest.raises(ValidationError, match="lokalno na vrtu"):
+        Config.model_validate(settings)
+    settings["enabled"] = False
+    assert Config.model_validate(settings).executor_topology == "unverified"
+
+
+def test_legacy_config_without_executor_topology_is_locked_by_default(config):
+    settings = config.model_dump()
+    settings.pop("executor_topology")
+    with pytest.raises(ValidationError):
+        Config.model_validate(settings)
+    settings["enabled"] = False
+    assert Config.model_validate(settings).executor_topology == "unverified"
