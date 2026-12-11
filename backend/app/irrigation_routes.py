@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, get_db
 from app import invertech
+from app.irrigation_safety_simulator import all_scenarios
 from app.invertech_package import ha_package as invertech_package
 from app.irrigation_sequence import DELAY_SECONDS, ValveRun, preview_sequence
 from app.ha_credentials import delete_config as delete_home_assistant_config, read_config as read_stored_home_assistant_config, write_config as write_home_assistant_config
@@ -269,6 +270,12 @@ class InvertechGatewayInput(Input):
     gateway_port: int = Field(default=502, ge=1, le=65535)
     transport: Literal["tcp", "rtuovertcp"] = "tcp"
     slave: int = Field(default=1, ge=1, le=247)
+
+
+@router.get("/invertech/safety-simulation")
+def invertech_safety_simulation():
+    """Offline deterministic review only. Never contacts HA or the garden."""
+    return all_scenarios()
 
 
 @router.get("/invertech/gateway")
