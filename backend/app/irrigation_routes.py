@@ -495,6 +495,11 @@ def automatic_irrigation_tick(db: Session):
         return {"status": "manual_mode", "started": 0}
     if not state.get("enabled") or local_now.strftime("%H:%M") < state.get("run_after_local_time", "07:00"):
         return {"status": "disabled_or_not_due", "started": 0}
+    raw_invertech = state.get("invertech")
+    if raw_invertech and raw_invertech.get("enabled") and raw_invertech.get("executor_topology") != "garden_local_ha":
+        # Legacy configurations may have been enabled before topology was introduced.
+        # Fail before any readiness/HA calls; never issue a pump command over home WAN.
+        return {"status": "blocked", "reason": "Invertech nima potrjenega lokalnega HA izvajalnika na vrtu.", "started": 0}
     today = local_now.date()
     day_key = today.isoformat()
     runs = state.setdefault("runs", {})
