@@ -105,3 +105,21 @@ def test_demo_is_offline_and_rejects_reconnect_replay():
     assert next(e for e in demo["events"] if e["event"] == "replay_rejected")["replay_blocked"]
     assert next(e for e in demo["events"] if e["event"] == "reconnect_rejected")["reconnect_blocked"]
     assert "model" in demo["warning"].lower()
+
+
+def test_local_lease_demo_api_never_contacts_devices(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import irrigation_routes as routes
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("A local-lease simulation must not access the network.")
+
+    monkeypatch.setattr(routes.httpx, "Client", forbidden)
+    app = FastAPI()
+    app.include_router(routes.router)
+    with TestClient(app) as client:
+        response = client.get("/api/irrigation/invertech/local-lease-simulation")
+        assert response.status_code == 200
+        assert response.json()["passed_contract"]
+        assert response.json()["hardware_tested"] is False
