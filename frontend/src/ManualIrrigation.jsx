@@ -22,9 +22,10 @@ export function ManualIrrigation({onAutomaticChange}) {
   return <section id="irrigation-manual" className="irrigation-automation irrigation-section" aria-label="Ročno zalivanje">
     <h3>Ročno zalivanje</h3>
     <p>Izberi konfiguriran ventil. GrowMaster izključi avtomatiko, lokalni HA pa uporabi iste zaščite tlaka, P024 in ventilov. Čas vključuje 15-sekundno rezervo za ustavljanje. Prosti zagon črpalke brez nadzorovanega ventila ni omogočen.</p>
+    {config?.executor_topology !== "garden_local_ha" && <p role="status">Ročni zagon je blokiran: HA je doma oziroma lokalni varnostni izvajalnik na vrtu še ni preverjen. Shranjene nastavitve Waveshare ne omogočijo črpalke.</p>}
     {error&&<p role="alert">{error}</p>}
     <form onSubmit={e=>{e.preventDefault();if(window.confirm(`Zaženem ročno zalivanje ${station} pri ${pressure} bar za največ ${seconds} sekund? Avtomatika bo izključena.`))action("start");}}>
-      <fieldset disabled={busy||active||!config?.enabled} className="planning-form">
+      <fieldset disabled={busy||active||!config?.enabled||config?.executor_topology!=="garden_local_ha"} className="planning-form">
         <legend>Omejen ročni zagon</legend>
         <label>Ventil<select required value={station} onChange={e=>{setStation(e.target.value);setPressure(String(config.stations[e.target.value]?.pressure_bar??""));}}><option value="">Izberi ventil</option>{Object.keys(config?.stations||{}).map(id=><option key={id} value={id}>{id}</option>)}</select></label>
         <label>Tlak (bar)<input required type="number" min="0.1" max={selected?Math.min(selected.pressure_bar,config.max_pressure_bar):0} step="0.1" value={pressure} onChange={e=>setPressure(e.target.value)}/></label>
