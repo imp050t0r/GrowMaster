@@ -34,7 +34,7 @@ def _initial() -> Snapshot:
 
 
 def _step(previous: Snapshot, *, lease=None, safety=None, valve_feedback=None,
-          motor_frequency=None) -> Snapshot:
+          motor_frequency=None, commanded_stop=False) -> Snapshot:
     local_lease = previous.local_lease if lease is None else lease
     physical_safety_ok = previous.physical_safety_ok if safety is None else safety
     valve_open = previous.valve_open if valve_feedback is None else valve_feedback
@@ -43,7 +43,7 @@ def _step(previous: Snapshot, *, lease=None, safety=None, valve_feedback=None,
     # permission on expired lease / unsafe physical chain / missing valve.
     unsafe = not local_lease or not physical_safety_ok or not valve_open
     fault = previous.fault_latched or unsafe
-    permit = previous.permission and not fault
+    permit = previous.permission and not fault and not commanded_stop
     # In the simulation valve closure is forbidden without fresh verified stop.
     # A real mechanical timer may independently close: hydraulic protection
     # must handle that separate failure.
@@ -62,7 +62,7 @@ def simulate_safety(scenario: str) -> dict:
         raise ValueError("Unknown offline safety scenario.")
     initial = _initial()
     changes = {
-        "normal_stop": [dict(lease=False), dict(motor_frequency=0)],
+        "normal_stop": [dict(commanded_stop=True), dict(motor_frequency=0, commanded_stop=True)],
         "wan_loss": [dict(lease=False), dict(motor_frequency=0)],
         "valve_feedback_loss": [dict(valve_feedback=False), dict(motor_frequency=0)],
         "overpressure": [dict(safety=False), dict(motor_frequency=0)],
@@ -72,7 +72,7 @@ def simulate_safety(scenario: str) -> dict:
     events = ["start: simulated valve open and local permission active"]
     snapshots = [initial]
     labels = {
-        "normal_stop": "operator stop request; lease revoked",
+        "normal_stop": "operator controlled stop request",
         "wan_loss": "WAN lost; independent local lease expired",
         "valve_feedback_loss": "valve running feedback lost",
         "overpressure": "independent pressure safety chain tripped",
