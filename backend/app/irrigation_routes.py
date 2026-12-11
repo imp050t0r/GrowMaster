@@ -373,6 +373,8 @@ def start_manual_irrigation(payload: ManualIrrigationInput):
         raise HTTPException(409, "Ročni način je že odprt. Ne ponavljaj negotovega zagona.")
     if not state.get("invertech"):
         raise HTTPException(409, "Najprej nastavi in lokalno preizkusi Invertech.")
+    if state["invertech"].get("executor_topology") != "garden_local_ha":
+        raise HTTPException(409, "Ročni zagon je blokiran: zahtevana je dejanska lokalna HA izvedba na vrtu z neodvisno varnostno verigo.")
     config = invertech.Config.model_validate(state["invertech"])
     station = config.stations.get(payload.station)
     if not config.enabled or not config.commissioned or station is None:
