@@ -263,6 +263,31 @@ def configure_automatic_irrigation(payload: AutomaticIrrigationConfig):
             "message": "Samodejno zalivanje je vključeno." if state["enabled"] else "Samodejno zalivanje je izključeno."}
 
 
+class InvertechGatewayInput(Input):
+    """Network-only setup; must never issue Modbus writes or arm the pump."""
+    gateway_host: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}$")
+    gateway_port: int = Field(default=502, ge=1, le=65535)
+    transport: Literal["tcp", "rtuovertcp"] = "tcp"
+    slave: int = Field(default=1, ge=1, le=247)
+
+
+@router.get("/invertech/gateway")
+def get_invertech_gateway():
+    """Saved transport settings, not a successful live connection test."""
+    return _read_automatic_state().get("invertech_gateway")
+
+
+@router.put("/invertech/gateway")
+@_serialized_automation
+def configure_invertech_gateway(payload: InvertechGatewayInput):
+    state = _read_automatic_state()
+    if state.get("manual", {}).get("active") or state.get("invertech", {}).get("enabled"):
+        raise HTTPException(409, "Omrežnih nastavitev ni dovoljeno spreminjati med aktivnim krmiljenjem.")
+    state["invertech_gateway"] = payload.model_dump()
+    _write_automatic_state(state)
+    return state["invertech_gateway"]
+
+
 @router.get("/invertech/config")
 def get_invertech_config():
     return _read_automatic_state().get("invertech")
