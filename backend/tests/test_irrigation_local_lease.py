@@ -123,3 +123,14 @@ def test_local_lease_demo_api_never_contacts_devices(monkeypatch):
         assert response.status_code == 200
         assert response.json()["passed_contract"]
         assert response.json()["hardware_tested"] is False
+
+
+def test_local_clock_regression_fails_closed():
+    state = started()
+    advanced = tick(state, now_ms=6000, valve_verified_open=True, physical_safe=True)
+    assert advanced.permission and advanced.last_now_ms == 6000
+    regressed = tick(advanced, now_ms=5999, valve_verified_open=True, physical_safe=True)
+    assert regressed.fault_latched and not regressed.permission
+    with pytest.raises(ValueError, match="clock"):
+        renew(advanced, run_id="bed-1-run", sequence=2, now_ms=5000,
+              lease_ms=10000, valve_verified_open=True, physical_safe=True)
