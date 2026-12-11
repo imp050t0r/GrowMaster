@@ -9,6 +9,7 @@ export function InvertechSettings({haConfigured}) {
   const [gateway, setGateway] = useState({gateway_host: "192.168.8.254", gateway_port: "502", transport: "tcp", slave: "1"});
   const [gatewaySaved, setGatewaySaved] = useState(false);
   const [safetySimulation, setSafetySimulation] = useState(null);
+  const [leaseDemo, setLeaseDemo] = useState(null);
   const dirty = JSON.stringify(form) !== JSON.stringify(invertechForm(saved));
   async function load() {
     setLoading(true); setError("");
@@ -69,6 +70,14 @@ export function InvertechSettings({haConfigured}) {
       const link = document.createElement("a"); link.href = url; link.download = "growmaster_invertech.yaml";
       document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       setMessage("Paket je pripravljen za prenos. Namesti ga v lokalni Home Assistant; prenos ga ne namesti.");
+    });
+  }
+  function simulateLocalLease() {
+    setLeaseDemo(null);
+    action(async () => {
+      const result = await apiRequest("/api/irrigation/invertech/local-lease-simulation");
+      setLeaseDemo(result);
+      setMessage("Prikazan je samo programski model lokalnega dovoljenja; naprave niso vključene.");
     });
   }
   function simulateSafety() {
@@ -160,6 +169,16 @@ export function InvertechSettings({haConfigured}) {
       <summary>Simulacija varnosti (brez naprav)</summary>
       <p>Preizkus predvidene logike ob izpadu WAN/Tailscale, signala ventila, prekoračitvi tlaka, suhem teku in nepotrjeni zaustavitvi motorja. Izvedba ničesar ne vklopi in ne preverja dejanske elektronike.</p>
       <button type="button" className="secondary-button" disabled={busy} onClick={simulateSafety}>ZAŽENI SIMULACIJO VARNOSTI</button>
+      <button type="button" className="secondary-button" disabled={busy} onClick={simulateLocalLease}>PREVERI IZTEK LOKALNEGA DOVOLJENJA (SIMULACIJA)</button>
+      {leaseDemo && <div role="status">
+        <p><strong>Model lokalnega dovoljenja: {leaseDemo.passed_contract ? "skladen" : "neskladen"}.</strong> Fizični preizkus: NI OPRAVLJEN.</p>
+        <ol>{leaseDemo.events.map((event, index) => <li key={index}>{event.event}
+          {event.permission === false ? " · dovoljenje črpalke PREKLICANO" : event.permission === true ? " · dovoljenje (v modelu) aktivno" : ""}
+          {event.replay_blocked ? " · podvojen ukaz zavrnjen" : ""}
+          {event.reconnect_blocked ? " · obnovitev po izpadu zavrnjena" : ""}
+        </li>)}</ol>
+        <p>{leaseDemo.warning}</p>
+      </div>}
       {safetySimulation && <div role="status">
         <p><strong>{safetySimulation.scenarios.filter(x=>x.passed_contract).length} / {safetySimulation.scenarios.length}</strong> predvidenih odzivov ustreza programskemu modelu. Fizični preizkus: <strong>NI OPRAVLJEN</strong>.</p>
         <ul>{safetySimulation.scenarios.map(result => <li key={result.scenario}>
