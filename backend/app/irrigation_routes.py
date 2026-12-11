@@ -281,7 +281,7 @@ def get_invertech_gateway():
 @_serialized_automation
 def configure_invertech_gateway(payload: InvertechGatewayInput):
     state = _read_automatic_state()
-    if state.get("manual", {}).get("active") or state.get("invertech", {}).get("enabled"):
+    if state.get("manual", {}).get("active") or (state.get("invertech") or {}).get("enabled"):
         raise HTTPException(409, "Omrežnih nastavitev ni dovoljeno spreminjati med aktivnim krmiljenjem.")
     state["invertech_gateway"] = payload.model_dump()
     _write_automatic_state(state)
