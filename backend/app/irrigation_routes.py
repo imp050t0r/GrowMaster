@@ -46,6 +46,23 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
 
 
+def smart_irrigation_calculated_at(state):
+    """Zone calculation time. SI shows it as a local HA time without an offset."""
+    from zoneinfo import ZoneInfo
+    raw = state.get("attributes", {}).get("last_calculated") or state["last_updated"]
+    value = datetime.fromisoformat(raw)
+    return (value if value.utcoffset() is not None else value.replace(tzinfo=ZoneInfo("Europe/Ljubljana"))).astimezone(timezone.utc)
+
+
+def smart_irrigation_is_fresh(calculated_at, now):
+    """Valid for the local day of the calculation, or six hours across midnight."""
+    from zoneinfo import ZoneInfo
+    local = ZoneInfo("Europe/Ljubljana")
+    age = now - calculated_at
+    return timedelta(0) <= age and (
+        age <= timedelta(hours=6) or calculated_at.astimezone(local).date() == now.astimezone(local).date())
+
+
 class SmartIrrigationKcPayload(Input):
     # SI 2026.11 treats an omitted target as all zones. Never emit one.
     entity_id: str = Field(pattern=r"^sensor\.smart_irrigation_[a-z0-9_]+$", max_length=150)
@@ -207,7 +224,10 @@ class SensorGroupInput(Input):
 
 class AutomaticIrrigationConfig(Input):
     enabled: bool
-    run_after_local_time: str = Field(default="07:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    # home_assistant: SI and its OpenSprinkler automations water and credit the
+    # balance; GrowMaster only keeps Kc in sync and never opens a valve.
+    executor: Literal["home_assistant", "growmaster"] | None = None
+    run_after_local_time: str = Field(default="05:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 
 def _automatic_state_path():
@@ -223,7 +243,7 @@ def _read_automatic_state():
             raise ValueError("Invalid automation state.")
         return value
     except FileNotFoundError:
-        return {"enabled": False, "run_after_local_time": "07:00", "runs": {}}
+        return {"enabled": False, "executor": "home_assistant", "run_after_local_time": "05:00", "runs": {}}
     except (OSError, ValueError, TypeError):
         raise HTTPException(503, "Shranjeno stanje avtomatskega namakanja je poškodovano; preveri varnostno kopijo.")
 
@@ -242,12 +262,18 @@ def _write_automatic_state(value):
     os.chmod(path, 0o600)
 
 
+def automatic_executor(state):
+    # Installations that already had automation enabled keep their previous mode.
+    return state.get("executor") or ("growmaster" if state.get("enabled") else "home_assistant")
+
+
 @router.get("/automatic-irrigation")
 def automatic_irrigation_status():
     state = _read_automatic_state()
-    return {"enabled": bool(state.get("enabled")), "run_after_local_time": state.get("run_after_local_time", "07:00"),
+    return {"enabled": bool(state.get("enabled")), "executor": automatic_executor(state),
+            "run_after_local_time": state.get("run_after_local_time", "05:00"),
             "last_runs": [run for day in sorted(state.get("runs", {})) for run in state["runs"][day].values()][-20:],
-            "note": "Samodejno zalivanje se privzeto ne izvaja. Vklop sproži le pripravljene individualne ali preverjene skupne ventile."}
+            "note": "Samodejno zalivanje se privzeto ne izvaja. V načinu Home Assistant GrowMaster usklajuje samo Kc in ne odpira ventilov."}
 
 
 @router.put("/automatic-irrigation")
@@ -256,13 +282,18 @@ def configure_automatic_irrigation(payload: AutomaticIrrigationConfig):
     state = _read_automatic_state()
     if payload.enabled and state.get("manual", {}).get("active"):
         raise HTTPException(409, "Najprej zaključi ročni način; avtomatika se ne obnovi sama.")
+    state["executor"] = payload.executor or automatic_executor(state)
     if payload.enabled and not state.get("enabled"):
         state["enabled_at"] = datetime.now(timezone.utc).isoformat()
     state["enabled"] = payload.enabled
     state["run_after_local_time"] = payload.run_after_local_time
     _write_automatic_state(state)
-    return {"enabled": state["enabled"], "run_after_local_time": state["run_after_local_time"],
-            "message": "Samodejno zalivanje je vključeno." if state["enabled"] else "Samodejno zalivanje je izključeno."}
+    message = "Samodejno zalivanje je izključeno."
+    if state["enabled"]:
+        message = ("Samodejno usklajevanje Kc je vključeno; ventile odpira Home Assistant."
+                   if state["executor"] == "home_assistant" else "Samodejno zalivanje je vključeno.")
+    return {"enabled": state["enabled"], "executor": state["executor"],
+            "run_after_local_time": state["run_after_local_time"], "message": message}
 
 
 class InvertechGatewayInput(Input):
@@ -492,6 +523,33 @@ async def _invertech_heartbeat_worker(stop_event):
             pass
 
 
+def _sync_kc_only(state, local_now, db):
+    """Send changed crop coefficients at any hour; never create a watering action."""
+    base_url, token = home_assistant_config()
+    if not base_url or not token:
+        return {"status": "blocked", "reason": "Home Assistant ni povezan.", "started": 0}
+    sent = 0
+    rows = [row for row in smart_irrigation_preview(local_now.date(), db)["rows"] if row["status"] == "draft"]
+    try:
+        payloads = [validated_kc_action(row["action"]) for row in rows]
+        with httpx.Client(timeout=10.0, follow_redirects=False) as client:
+            for payload in payloads:
+                response = client.get(f"{base_url}/api/states/{payload['entity_id']}", headers=ha_headers(token))
+                if response.status_code != 200:
+                    continue
+                current = response.json().get("attributes", {}).get("multiplier")
+                if current is None or math.isclose(float(current), payload["new_multiplier_value"], rel_tol=0, abs_tol=0.001):
+                    continue
+                response = client.post(f"{base_url}/api/services/smart_irrigation/set_multiplier",
+                                       headers=ha_headers(token), json=payload)
+                if response.status_code not in {200, 201}:
+                    return {"status": "blocked", "reason": "Home Assistant ni sprejel posodobitve Kc.", "started": 0}
+                sent += 1
+    except (httpx.HTTPError, ValueError, TypeError):
+        return {"status": "blocked", "reason": "Kc ni bilo mogoče varno uskladiti s Home Assistantom.", "started": 0}
+    return {"status": "kc_synchronized", "updated_zones": sent, "started": 0}
+
+
 @_serialized_automation
 def automatic_irrigation_tick(db: Session):
     """Execute only fresh, ready Smart Irrigation plans, once per local day and valve."""
@@ -500,7 +558,9 @@ def automatic_irrigation_tick(db: Session):
     state = _read_automatic_state()
     if state.get("manual", {}).get("active"):
         return {"status": "manual_mode", "started": 0}
-    if not state.get("enabled") or local_now.strftime("%H:%M") < state.get("run_after_local_time", "07:00"):
+    if state.get("enabled") and automatic_executor(state) == "home_assistant":
+        return _sync_kc_only(state, local_now, db)
+    if not state.get("enabled") or local_now.strftime("%H:%M") < state.get("run_after_local_time", "05:00"):
         return {"status": "disabled_or_not_due", "started": 0}
     raw_invertech = state.get("invertech")
     if raw_invertech and raw_invertech.get("enabled") and raw_invertech.get("executor_topology") != "garden_local_ha":
@@ -784,6 +844,20 @@ def save_bed(bed_id: int, payload: BedProfile, db: Session = Depends(get_db)):
             payload.smart_irrigation_entity = smart_mapping.sensor_entity
         db.delete(smart_mapping)
     return save_profile(db, IrrigationBedProfile, "bed_id", bed_id, payload)
+
+
+def bed_profiles_with_mappings(db):
+    """Full profiles, plus beds that only have their Smart Irrigation zone linked."""
+    result = {row.bed_id: BedProfile.model_validate_json(row.parameters) for row in
+              db.scalars(select(IrrigationBedProfile).where(IrrigationBedProfile.farm_id == FARM_ID))}
+    stations = {row.bed_id: row.station_entity for row in
+                db.scalars(select(IrrigationStationMapping).where(IrrigationStationMapping.farm_id == FARM_ID))}
+    for row in db.scalars(select(IrrigationSmartMapping).where(IrrigationSmartMapping.farm_id == FARM_ID)):
+        # Soil data is not needed here: SI owns this zone's balance and duration.
+        result.setdefault(row.bed_id, BedProfile.model_construct(
+            mode="smart_irrigation", smart_irrigation_entity=row.sensor_entity,
+            opensprinkler_station_entity=stations.get(row.bed_id)))
+    return result
 
 
 def calculate(payload: DayInput, bed: Bed, cp: CropProfile | None, bp: BedProfile | None):
@@ -1169,8 +1243,7 @@ def daily_readiness(day: date, db: Session = Depends(get_db)):
     beds = list(db.scalars(select(Bed).where(Bed.farm_id == FARM_ID).order_by(Bed.name)))
     crop_profiles = {row.crop_id: CropProfile.model_validate_json(row.parameters) for row in
                      db.scalars(select(IrrigationCropProfile).where(IrrigationCropProfile.farm_id == FARM_ID))}
-    bed_profiles = {row.bed_id: BedProfile.model_validate_json(row.parameters) for row in
-                    db.scalars(select(IrrigationBedProfile).where(IrrigationBedProfile.farm_id == FARM_ID))}
+    bed_profiles = bed_profiles_with_mappings(db)
     station_beds = {}
     for bed_id, bed_profile in bed_profiles.items():
         if bed_profile.opensprinkler_station_entity:
@@ -1272,7 +1345,7 @@ def daily_readiness(day: date, db: Session = Depends(get_db)):
                 reasons.append("Dnevni izračun v načinu s senzorjem nima shranjene meritve vlage.")
         smart_irrigation_seconds = None
         smart_irrigation_multiplier_current = None
-        smart_irrigation_calculated_at = None
+        si_calculated_at = None
         smart_action = None
         if profile and profile.mode == "smart_irrigation" and profile.smart_irrigation_entity:
             base_url, token = home_assistant_config()
@@ -1294,17 +1367,14 @@ def daily_readiness(day: date, db: Session = Depends(get_db)):
                             smart_irrigation_multiplier_current = float(raw_multiplier)
                             if not math.isfinite(smart_irrigation_multiplier_current) or not 0 <= smart_irrigation_multiplier_current <= 2:
                                 raise ValueError("Smart Irrigation Kc ni veljaven.")
-                        si_updated = datetime.fromisoformat(si_data.get("attributes", {}).get("last_calculated") or si_data["last_updated"])
-                        if si_updated.utcoffset() is None:
-                            raise ValueError("Smart Irrigation čas izračuna nima časovnega pasu.")
-                        smart_irrigation_calculated_at = si_updated.astimezone(timezone.utc).isoformat()
-                        si_age = (datetime.now(timezone.utc) - si_updated.astimezone(timezone.utc)).total_seconds()
+                        si_updated = smart_irrigation_calculated_at(si_data)
+                        si_calculated_at = si_updated.isoformat()
                         if not math.isfinite(smart_irrigation_seconds) or smart_irrigation_seconds < 0:
                             raise ValueError("Trajanje ni veljavno nenegativno število.")
-                        if si_data.get("attributes", {}).get("unit_of_measurement") != "seconds":
-                            raise ValueError("Smart Irrigation trajanje nima enote seconds.")
-                        if not 0 <= si_age <= 6 * 3600:
-                            reasons.append("Smart Irrigation izračun je starejši od šestih ur.")
+                        if si_data.get("attributes", {}).get("unit_of_measurement") not in {"s", "seconds"}:
+                            raise ValueError("Smart Irrigation trajanje ni v sekundah.")
+                        if not smart_irrigation_is_fresh(si_updated, datetime.now(timezone.utc)):
+                            reasons.append("Smart Irrigation izračun ni današnji in je starejši od šestih ur.")
                 except (httpx.RequestError, ValueError, KeyError, TypeError):
                     smart_irrigation_seconds = None
                     reasons.append("Trajanja Smart Irrigation ni mogoče varno prebrati.")
@@ -1375,7 +1445,7 @@ def daily_readiness(day: date, db: Session = Depends(get_db)):
                      "sensor_group_beds": sum(1 for other in bed_profiles.values() if other.mode == "soil_sensor" and other.wh51_group == (profile.wh51_group if profile else None)) if profile and profile.wh51_group else 0,
                      "smart_irrigation_seconds": smart_irrigation_seconds,
                      "smart_irrigation_multiplier": smart_irrigation_multiplier_current,
-                     "smart_irrigation_calculated_at": smart_irrigation_calculated_at,
+                     "smart_irrigation_calculated_at": si_calculated_at,
                      "kc_expected": kc_expected, "kc_sync_status": kc_sync_status,
                      "estimated_litres": smart_irrigation_litres,
                      "action": smart_action,
@@ -1512,8 +1582,7 @@ def smart_irrigation_preview(day: date, db: Session = Depends(get_db)):
     beds = {bed.id: bed for bed in db.scalars(select(Bed).where(Bed.farm_id == FARM_ID))}
     crop_profiles = {row.crop_id: CropProfile.model_validate_json(row.parameters) for row in
                      db.scalars(select(IrrigationCropProfile).where(IrrigationCropProfile.farm_id == FARM_ID))}
-    bed_profiles = {row.bed_id: BedProfile.model_validate_json(row.parameters) for row in
-                    db.scalars(select(IrrigationBedProfile).where(IrrigationBedProfile.farm_id == FARM_ID))}
+    bed_profiles = bed_profiles_with_mappings(db)
     mapped_zones = {}
     for bed_id, profile in bed_profiles.items():
         if profile.smart_irrigation_entity:

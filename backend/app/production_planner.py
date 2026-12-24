@@ -2,12 +2,14 @@
 from datetime import date, timedelta
 
 from app.dynamic_dtm import predict
-from app.planting_advisor import ROTATION_RULES, rotation_families, score_candidate, seasonal_assessment
+from app.planting_advisor import NOT_BED_CROP_FAMILIES, families_by_year, last_growing_day, rotation_families, rotation_years, score_candidate, variety_seasonal_assessment
 from app.succession import field_start, release_estimate
 from app.production_irrigation import irrigation_conflict, proposal_record
 
 
 def _candidate(bed, crop, variety, plans, history, start, end, today):
+    if crop.family in NOT_BED_CROP_FAMILIES:
+        return None
     methods = set((variety.cultivation_methods or variety.planting_method or "").split(","))
     method = variety.planting_method if variety.planting_method in methods else (
         "direct" if "direct" in methods else "transplant" if "transplant" in methods else None)
@@ -39,19 +41,16 @@ def _candidate(bed, crop, variety, plans, history, start, end, today):
     if candidate_end > end:
         return None
     families = rotation_families(crop.name, crop.family, variety.name)
-    preceding = [(p.sowing_date, p.id, rotation_families(p.crop.name, p.crop.family, p.variety.name))
+    preceding = [(last_growing_day(p), rotation_families(p.crop.name, p.crop.family, p.variety.name))
                  for p in history if p.sowing_date <= today]
-    preceding.extend((field_start(p), p.id, rotation_families(p.crop.name, p.crop.family, p.variety.name))
+    preceding.extend((field_start(p), rotation_families(p.crop.name, p.crop.family, p.variety.name))
                      for p in ordered if field_start(p) < field_date)
-    preceding.sort(reverse=True, key=lambda p: (p[0], p[1]))
-    recent = [p[2] for p in preceding[:int(ROTATION_RULES.get("history_cycles", 4))]]
-    if not recent and bed.last_crop_family:
-        recent = [{bed.last_crop_family}]
+    recent = families_by_year(preceding, field_date, bed.last_crop_family)
     following = [rotation_families(p.crop.name, p.crop.family, p.variety.name)
-                 for p in ordered if field_start(p) > candidate_end]
+                 for p in ordered if candidate_end < field_start(p) <= candidate_end + timedelta(days=366 * rotation_years())]
     if any(families & previous for previous in recent + following):
         return None
-    seasonal_score, seasonal_reason, warning = seasonal_assessment(crop.name, crop.category, field_date-timedelta(days=nursery))
+    seasonal_score, seasonal_reason, warning = variety_seasonal_assessment(crop, variety, field_date)
     if seasonal_score <= -60:
         return None
     result = score_candidate(families, recent, prediction["dynamic_dtm_days"], seasonal_score, False, None)

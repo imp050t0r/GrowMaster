@@ -4,7 +4,7 @@ import hashlib
 import json
 
 from app.dynamic_dtm import predict
-from app.planting_advisor import ROTATION_RULES, rotation_families, seasonal_assessment
+from app.planting_advisor import planting_families_by_year, rotation_families, variety_seasonal_assessment
 
 
 def field_start(record):
@@ -74,11 +74,8 @@ def alternatives(plan, beds, plans, plantings, today):
             continue
         if abs(bed.width_m - plan.bed.width_m) > .001 or abs(bed.length_m - plan.bed.length_m) > .001:
             continue
-        history = sorted((p for p in plantings if p.bed_id == bed.id and p.status == "completed"),
-                         key=lambda p: (p.sowing_date, p.id), reverse=True)[:int(ROTATION_RULES.get("history_cycles", 4))]
-        prior = set().union(*(rotation_families(p.crop.name, p.crop.family, p.variety.name) for p in history))
-        if bed.last_crop_family:
-            prior.add(bed.last_crop_family)
+        history = [p for p in plantings if p.bed_id == bed.id and p.status == "completed"]
+        prior = set().union(*planting_families_by_year(history, field_start(plan), bed.last_crop_family))
         if not families & prior:
             results.append({"id": bed.id, "name": bed.name})
     return results
@@ -136,7 +133,7 @@ def review(beds, plans, plantings, *, today=None):
             if delta and plan.sowing_date <= today:
                 warnings.append("Setev je danes ali v preteklosti; samodejni premik ni na voljo. Preveri dejansko stanje sadik.")
             if delta:
-                _, reason, warning = seasonal_assessment(plan.crop.name, plan.crop.category, candidate)
+                _, reason, warning = variety_seasonal_assessment(plan.crop, plan.variety, candidate)
                 warnings.append(warning or reason)
             if basis == "needs_release_date":
                 warnings.append("Sorta omogoča večkratno pobiranje. Za naslednjo sukcesijo vpiši zadnji dan zasedenosti grede.")

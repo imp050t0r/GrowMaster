@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 import json
 from pathlib import Path
 
@@ -19,6 +19,10 @@ MIXTURE_ROTATION_FAMILIES = {
 WARM_SEASON_CROPS = set(_RULES["warm_season_crops"])
 WINTER_FRIENDLY_CROPS = set(_RULES["winter_friendly_crops"])
 ROTATION_RULES = _RULES["rotation"]
+DEFAULT_ROTATION_YEARS = 4
+# A leaf mix with an unlisted composition may contain any common leaf family.
+UNKNOWN_MIXTURE_FAMILIES = {"Asteraceae", "Amaranthaceae", "Brassicaceae"}
+NOT_BED_CROP_FAMILIES = {"Pleurotaceae"}  # Mushrooms are not grown in beds.
 
 
 def rotation_families(
@@ -27,8 +31,82 @@ def rotation_families(
     variety_name: str | None = None,
 ) -> set[str]:
     if crop_name == "Baby leaf mešanica" and variety_name:
-        return MIXTURE_ROTATION_FAMILIES.get(variety_name, {crop_family})
+        if variety_name in MIXTURE_ROTATION_FAMILIES:
+            return MIXTURE_ROTATION_FAMILIES[variety_name]
+    if crop_family == "Mešanica":
+        return set(UNKNOWN_MIXTURE_FAMILIES)
     return {crop_family}
+
+
+def rotation_years() -> int:
+    return max(1, int(ROTATION_RULES.get("history_years", DEFAULT_ROTATION_YEARS)))
+
+
+def _years_before(value: date, years: int) -> date:
+    try:
+        return value.replace(year=value.year - years)
+    except ValueError:  # 29 February
+        return value.replace(year=value.year - years, day=28)
+
+
+def last_growing_day(planting) -> date:
+    """Last known day on the bed; a completed cycle may end long after sowing."""
+    return max(planting.sowing_date, getattr(planting, "completed_on", None) or planting.sowing_date)
+
+
+def families_by_year(cycles, start: date, last_crop_family: str | None = None) -> list[set[str]]:
+    """Group (last day, families) by full years before start; index 0 is the last year.
+
+    Returns an empty list only when nothing is known about the bed.
+    """
+    cycles = list(cycles)
+    if not cycles:
+        return [{last_crop_family}] if last_crop_family else []
+    limits = [_years_before(start, years) for years in range(1, rotation_years() + 1)]
+    grouped = [set() for _ in limits]
+    for day, families in cycles:
+        for index, limit in enumerate(limits):
+            if day >= limit:
+                grouped[index] |= families
+                break
+    return grouped
+
+
+def planting_families_by_year(plantings, start: date, last_crop_family: str | None = None) -> list[set[str]]:
+    return families_by_year(
+        ((last_growing_day(p), rotation_families(p.crop.name, p.crop.family, p.variety.name)) for p in plantings),
+        start, last_crop_family)
+
+
+def _months(value: str | None) -> set[int]:
+    return {int(item) for item in (value or "").split(",") if item.strip().isdigit()}
+
+
+def variety_seasonal_assessment(crop, variety, field_date: date) -> tuple[int, str, str | None]:
+    """Use the cultivar's own planting calendar; fall back to crop-level rules.
+
+    field_date is when the crop enters the bed (sowing or transplanting).
+    """
+    outdoor, protected = _months(variety.outdoor_months), _months(variety.protected_months)
+    if not outdoor and not protected:
+        return seasonal_assessment(crop.name, crop.category, field_date)
+    if field_date.month in outdoor:
+        return 15, "Termin ustreza koledarju sorte za prosto.", None
+    if field_date.month in protected:
+        return 0, "Termin ustreza koledarju sorte samo v zaščitenem prostoru.", (
+            "Sorta je v tem mesecu primerna samo za tunel ali rastlinjak."
+        )
+    return -60, "Termin je zunaj koledarja sorte.", "Sorta v tem mesecu ni predvidena za setev ali saditev."
+
+
+def best_variety(crop, field_date: date, maturity):
+    """Best in-season cultivar, then the fastest; None when none fits the month."""
+    if crop.family in NOT_BED_CROP_FAMILIES:
+        return None
+    options = [(-variety_seasonal_assessment(crop, v, field_date)[0], maturity(v, field_date), v.name, v.id, v)
+               for v in crop.varieties]
+    options = [item for item in options if item[0] < 60]
+    return min(options, key=lambda item: item[:4])[4] if options else None
 
 
 def seasonal_assessment(
@@ -72,12 +150,13 @@ def score_candidate(
     reasons: list[str] = []
     warnings: list[str] = []
 
-    history_cycles = int(ROTATION_RULES.get("history_cycles", 4))
+    # recent_family_sets is grouped by year (families_by_year), newest first.
+    years = rotation_years()
     penalties = ROTATION_RULES.get("same_family_penalties", {})
     different_family_bonus = int(ROTATION_RULES.get("different_family_bonus", 25))
 
     repeated_at: int | None = None
-    for index, previous_families in enumerate(recent_family_sets[:history_cycles]):
+    for index, previous_families in enumerate(recent_family_sets[:years]):
         if candidate_families & previous_families:
             repeated_at = index
             break
@@ -85,20 +164,20 @@ def score_candidate(
         score += different_family_bonus
         if recent_family_sets:
             reasons.append(
-                f"Rastlinske družine ni v zadnjih {history_cycles} ciklih gredice."
+                f"Te rastlinske družine na gredici ni bilo v zadnjih {years} letih."
             )
         else:
             reasons.append("Za gredico še ni zabeležene kolobarske omejitve.")
     elif repeated_at == 0:
         score += int(penalties.get("previous_cycle", -65))
-        warnings.append("Ista rastlinska družina je bila na gredici v zadnjem ciklu.")
+        warnings.append("Ista rastlinska družina je bila na gredici v zadnjem letu.")
     elif repeated_at == 1:
         score += int(penalties.get("two_cycles_ago", -35))
-        warnings.append("Rastlinska družina se je pojavila pred dvema cikloma.")
+        warnings.append("Ista rastlinska družina je bila na gredici pred manj kot 2 letoma.")
     else:
         score += int(penalties.get("within_history", -15))
         warnings.append(
-            f"Rastlinska družina se je pojavila v zadnjih {history_cycles} ciklih."
+            f"Ista rastlinska družina je bila na gredici v zadnjih {years} letih."
         )
 
     if has_plan_conflict:

@@ -32,7 +32,7 @@ export function IrrigationPlanner({crops,beds}) {
   const [haStatus,setHaStatus]=useState(null),[haBusy,setHaBusy]=useState(false);
   const [haConfig,setHaConfig]=useState({url:"",token:""});
   const [haTestResult,setHaTestResult]=useState(null);
-  const [autoConfig,setAutoConfig]=useState({enabled:false,run_after_local_time:"07:00",last_runs:[]});
+  const [autoConfig,setAutoConfig]=useState({enabled:false,executor:"home_assistant",run_after_local_time:"05:00",last_runs:[]});
   const [haStates,setHaStates]=useState(null);
   function chooseBed(value) {
     setBedId(value);
@@ -74,12 +74,12 @@ export function IrrigationPlanner({crops,beds}) {
   async function saveAutomaticIrrigationSettings(enabled=autoConfig.enabled) {
     setHaBusy(true);setError("");setMessage("");
     try {
-      const r=await apiRequest("/api/irrigation/automatic-irrigation",{method:"PUT",body:JSON.stringify({...autoConfig,enabled})});
+      const r=await apiRequest("/api/irrigation/automatic-irrigation",{method:"PUT",body:JSON.stringify({enabled,executor:autoConfig.executor||"home_assistant",run_after_local_time:autoConfig.run_after_local_time||"05:00"})});
       setAutoConfig(value=>({...value,...r}));setMessage(r.message||"Nastavitve samodejnega zalivanja so shranjene.");
     } catch(e){setError(e.message);} finally {setHaBusy(false);}
   }
   async function setAutomaticIrrigation(enabled) {
-    if(enabled&&!window.confirm("Vklopim samodejno zalivanje? GrowMaster bo po izbrani lokalni uri uporabil svež Smart Irrigation izračun in lahko odpre povezane OpenSprinkler ventile."))return;
+    if(enabled&&!window.confirm(autoConfig.executor==="growmaster"?"Vklopim samodejno zalivanje? GrowMaster bo po izbrani lokalni uri uporabil svež Smart Irrigation izračun in lahko odpre povezane OpenSprinkler ventile. Zalivanje v Home Assistantu mora biti izklopljeno, sicer se gredice zalijejo dvakrat.":"Vklopim samodejno usklajevanje Kc? GrowMaster bo v Smart Irrigation pošiljal Kc trenutne kulture. Ventile odpira Home Assistant."))return;
     await saveAutomaticIrrigationSettings(enabled);
   }
   async function testHomeAssistant() {
@@ -275,12 +275,18 @@ export function IrrigationPlanner({crops,beds}) {
       </article>)}</div>}
     <section className="irrigation-automation">
       <h3 id="irrigation-automatic" className="irrigation-section">Samodejno zalivanje</h3>
-      <p>Ko je vključeno, GrowMaster po lokalni uri preverja sveže Smart Irrigation izračune. Pred odpiranjem ventila preveri aktivno kulturo, Kc, povezavo ventila, čas in omejitev zalivanja. Po vklopu in ob spremembi Kc počaka na nov Smart Irrigation izračun cone. Negotovega HA odgovora ne ponovi samodejno.</p>
-      <label>Začni preverjanje po lokalni uri <input type="time" value={autoConfig.run_after_local_time||"07:00"} onChange={e=>setAutoConfig({...autoConfig,run_after_local_time:e.target.value})}/></label>
+      <label>Kdo odpira ventile <select value={autoConfig.executor||"home_assistant"} disabled={haBusy||autoConfig.enabled} onChange={e=>setAutoConfig({...autoConfig,executor:e.target.value})}>
+        <option value="home_assistant">Home Assistant (Smart Irrigation → OpenSprinkler)</option>
+        <option value="growmaster">GrowMaster</option>
+      </select></label>
+      {autoConfig.executor==="growmaster"?<>
+        <p>GrowMaster po lokalni uri preverja sveže Smart Irrigation izračune. Pred odpiranjem ventila preveri aktivno kulturo, Kc, povezavo ventila, čas in omejitev zalivanja. Računalnik mora takrat delovati. Zalivanja ne vpiše v vodno bilanco Smart Irrigation, zato tega načina ne uporabljaj hkrati z zalivanjem v Home Assistantu.</p>
+        <label>Začni preverjanje po lokalni uri <input type="time" value={autoConfig.run_after_local_time||"05:00"} onChange={e=>setAutoConfig({...autoConfig,run_after_local_time:e.target.value})}/></label>
+      </>:<p>Smart Irrigation iz podatkov vremenske postaje izračuna potrebo po vodi, Home Assistant pa zažene OpenSprinkler in porabljeno vodo vpiše v bilanco. Priporočeno: izračun ob 4.00, začetek zalivanja ob 5.00. GrowMaster v tem načinu usklajuje samo Kc trenutne kulture in ne odpira ventilov, zato računalniku ob zalivanju ni treba delovati.</p>}
       <button type="button" className="secondary-button" disabled={haBusy||!haStatus?.configured} onClick={()=>saveAutomaticIrrigationSettings()}>SHRANI URNIK</button>
       <p>Stanje avtomatike: <strong>{autoConfig.enabled?"VKLOPLJENA":"IZKLOPLJENA"}</strong></p>
       <button type="button" className={autoConfig.enabled?"secondary-button":"primary-button"} disabled={haBusy||!haStatus?.configured} onClick={()=>setAutomaticIrrigation(!autoConfig.enabled)}>
-        {autoConfig.enabled?"IZKLOPI SAMODEJNO ZALIVANJE":"VKLOPI SAMODEJNO ZALIVANJE"}
+        {autoConfig.executor==="growmaster"?(autoConfig.enabled?"IZKLOPI SAMODEJNO ZALIVANJE":"VKLOPI SAMODEJNO ZALIVANJE"):(autoConfig.enabled?"IZKLOPI USKLAJEVANJE Kc":"VKLOPI USKLAJEVANJE Kc")}
       </button>
       {autoConfig.last_runs?.length>0&&<details><summary>Zadnji samodejni zagoni</summary><ul>{autoConfig.last_runs.map((run,i)=><li key={i}>{run.day} · {run.station} · {run.status} · {run.run_seconds} s</li>)}</ul></details>}
     </section>
