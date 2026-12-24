@@ -79,7 +79,7 @@ def test_repeated_sowing_in_one_season_is_one_rotation_year(setup):
     result = preview(db, beds[0], lettuce)
     assert not result.requires_override and "tej sezoni" in result.message
     rows = {r["crop"]: r for r in next_crop_suggestions(beds[0].id, SOWING, 20, 5.0, db)["suggestions"]}
-    assert rows["Solata T"]["rotation_safe"] and rows["Zelje T"]["score"] > rows["Solata T"]["score"]
+    assert rows["Solata T"]["rotation_safe"] and rows["Solata T"]["score"] > rows["Zelje T"]["score"]
     # An earlier year still counts, even when the family was also grown this season.
     add_history(db, beds[0], lettuce, date(2029, 6, 1))
     assert preview(db, beds[0], lettuce).requires_override

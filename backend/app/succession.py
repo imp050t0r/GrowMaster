@@ -4,7 +4,7 @@ import hashlib
 import json
 
 from app.dynamic_dtm import predict
-from app.planting_advisor import planting_families_by_year, rotation_families, variety_seasonal_assessment
+from app.planting_advisor import planting_families_by_year, repeated_harvest, rotation_families, variety_seasonal_assessment
 
 
 def field_start(record):
@@ -19,11 +19,7 @@ def release_estimate(record, *, shift=0, active=False, today=None):
         end, basis = explicit + offset, "manual"
     else:
         variety = record.variety
-        methods = set((variety.harvest_methods or "").split(","))
-        repeated = ((variety.harvest_duration_days or 0) > 1
-                    or (variety.max_regrowth_cuts or 0) > 1
-                    or bool(methods & {"cut_and_regrow", "outer_leaves", "green_fruit"}))
-        if repeated:
+        if repeated_harvest(variety):
             return None, "needs_release_date"
         predicted_end = record.predicted_harvest_end
         if shift:
@@ -35,6 +31,26 @@ def release_estimate(record, *, shift=0, active=False, today=None):
     if active and end < today:
         return None, "active_overdue"
     return end, basis
+
+
+def next_sowing_estimate(record, location=None, *, today=None):
+    """Approximate date the bed can be sown again; advice, never a booking."""
+    today = today or date.today()
+    if record.expected_bed_release_date:
+        end, basis = record.expected_bed_release_date, "Vpisan ali načrtovan datum sprostitve gredice."
+    else:
+        end, basis = record.expected_harvest_date, "Dan po predvideni žetvi."
+        if record.dynamic_dtm_explanation:
+            end = max(end, date.fromisoformat(json.loads(record.dynamic_dtm_explanation)["predicted_harvest_date"]))
+        if repeated_harvest(record.variety):
+            duration = record.variety.harvest_duration_days or 0
+            if duration <= 1:
+                return None
+            end, basis = end + timedelta(days=duration), f"Po približno {duration} dneh pobiranja."
+    sowing = max(today, end + timedelta(days=1))
+    score, _, warning = variety_seasonal_assessment(record.crop, record.variety, sowing, location)
+    return {"date": sowing, "overdue": end < today, "basis": basis,
+            "same_crop_in_season": score > -60, "season_note": warning}
 
 
 def state_token(beds, plans, plantings, today):

@@ -86,7 +86,8 @@ def get_workload(start: date, end: date, db: Session = Depends(get_db)) -> dict:
     if end < start or (end-start).days > 366:
         raise HTTPException(status_code=422, detail="Izberi veljavno obdobje, dolgo največ 367 dni.")
     from app.main import planning_calendar
-    events=planning_calendar(start=start,end=end,db=db)["events"]
+    # Estimated free dates are not work yet; only planned sowings count as workload.
+    events=[e for e in planning_calendar(start=start,end=end,db=db)["events"] if e["type"] != "next_sowing"]
     pending=db.scalars(select(Task).where(
         Task.farm_id == DEFAULT_FARM_ID, Task.status == "planned",
         Task.due_date >= start, Task.due_date <= end,

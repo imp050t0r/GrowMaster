@@ -703,7 +703,7 @@ def test_bed_planting_and_task_workflow() -> None:
             json={
                 "crop_id": crop["id"],
                 "variety_id": variety["id"],
-                "sowing_date": "2026-09-20",
+                "sowing_date": "2027-09-20",
             },
         ).json()
         assert "A3" not in {
@@ -736,7 +736,7 @@ def test_bed_planting_and_task_workflow() -> None:
             json={
                 "crop_id": crop["id"],
                 "variety_id": variety["id"],
-                "sowing_date": "2026-11-10",
+                "sowing_date": "2027-11-10",
             },
         ).json()
         assert "A3" not in {

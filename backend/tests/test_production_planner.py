@@ -87,7 +87,7 @@ def test_shared_valve_active_unknown_release_blocks_peer(setup):
     db,beds,variety,planting,_,client=prepare(setup)
     occupied=planting();occupied.sowing_date=START-timedelta(days=10)
     occupied.expected_harvest_date=START+timedelta(days=20)
-    variety.harvest_methods='cut_and_regrow'
+    variety.harvest_methods='green_fruit'
     crop,_=other_crop(db)
     shared_profiles(db,beds[:2],[variety.crop_id,crop.id])
     report=request(client,[crop.id]).json()
@@ -191,7 +191,7 @@ def test_farm_status_and_active_plantings_are_excluded(setup):
 def test_unknown_existing_release_does_not_allow_overlap(setup):
     db,beds,variety,_,plan,client=prepare(setup)
     crop,repeated=other_crop(db)
-    repeated.harvest_methods='cut_and_regrow'
+    repeated.harvest_methods='green_fruit'
     occupied=plan();occupied.crop_id=crop.id;occupied.variety_id=repeated.id
     occupied.sowing_date=START-timedelta(days=10);occupied.expected_harvest_date=START+timedelta(days=10)
     db.commit();report=request(client,[variety.crop_id]).json()
@@ -240,7 +240,7 @@ def test_transplants_require_known_nursery_and_keep_reference_date(setup):
 def test_unsupported_or_unfitting_candidates_are_explicitly_unassigned(setup,change):
     db,_,variety,_,_,client=prepare(setup)
     overrides={}
-    if change=='repeated':variety.harvest_methods='full_size,cut_and_regrow'
+    if change=='repeated':variety.harvest_methods='full_size,green_fruit'
     elif change=='missing_method':variety.planting_method=None
     elif change=='too_short':overrides['end']=str(START+timedelta(days=10))
     else:

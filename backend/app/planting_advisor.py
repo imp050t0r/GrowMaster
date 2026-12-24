@@ -95,6 +95,28 @@ def planting_families_by_year(plantings, start: date, last_crop_family: str | No
         start, last_crop_family)
 
 
+LEAF_CUT_METHODS = {"baby_leaf", "cut_and_regrow", "leaf"}
+
+
+def _harvest_methods(variety) -> set[str]:
+    return {item.strip() for item in (variety.harvest_methods or "").split(",") if item.strip()}
+
+
+def repeated_harvest(variety) -> bool:
+    """True when the bed stays occupied after the first harvest.
+
+    Leaf crops are cut once and the bed is sown again, also when the variety
+    could regrow. A planned regrowth is recorded as an explicit release date.
+    """
+    methods = _harvest_methods(variety)
+    return (bool(methods & {"green_fruit", "pods", "flushes"}) or methods == {"outer_leaves"}
+            or (variety.harvest_duration_days or 0) > 1)
+
+
+def is_leaf_cut(variety) -> bool:
+    return bool(_harvest_methods(variety) & LEAF_CUT_METHODS) and not repeated_harvest(variety)
+
+
 def _months(value: str | None) -> set[int]:
     return {int(item) for item in (value or "").split(",") if item.strip().isdigit()}
 
@@ -188,8 +210,9 @@ def score_candidate(
             repeated_at = index
             break
     if repeated_at is None and candidate_families & season_families:
-        # Allowed, but a different family keeps the bonus and ranks higher.
-        reasons.append("Zaporedna setev iste družine v isti sezoni; v kolobarju šteje kot eno leto.")
+        # Staying with this season's family keeps the others free for later years.
+        score += different_family_bonus + 10
+        reasons.append("Ista družina kot prej v tej sezoni; v kolobarju šteje kot eno leto in ohrani druge družine za naslednja leta.")
     elif repeated_at is None:
         score += different_family_bonus
         if recent_family_sets:

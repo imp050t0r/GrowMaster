@@ -534,6 +534,9 @@ def _sync_kc_only(state, local_now, db):
         for row in rows:
             validated_kc_action(row["action"])
         payloads = [validated_kc_action(row["action"]) for row in one_kc_per_zone(rows)]
+        # A harvested bed must not keep using water like the crop that left it.
+        payloads += [SmartIrrigationKcPayload(entity_id=zone, new_multiplier_value=0).model_dump()
+                     for zone in empty_zones(db)]
         with httpx.Client(timeout=10.0, follow_redirects=False) as client:
             for payload in payloads:
                 response = client.get(f"{base_url}/api/states/{payload['entity_id']}", headers=ha_headers(token))
@@ -1649,6 +1652,16 @@ def apply_shared_zone_kc(rows, bed_ids, beds):
             row["notes"].append(f"Brez aktivne zasaditve v tej coni: {', '.join(empty)}; zalije se skupaj z ostalimi.")
 
 
+def empty_zones(db):
+    """Linked zones whose beds have no active planting at all: their crop water use is zero."""
+    zones = {}
+    for bed_id, profile in bed_profiles_with_mappings(db).items():
+        if profile.smart_irrigation_entity:
+            zones.setdefault(profile.smart_irrigation_entity, []).append(bed_id)
+    planted = set(db.scalars(select(Planting.bed_id).where(Planting.farm_id == FARM_ID, Planting.status == "active")))
+    return {zone: bed_ids for zone, bed_ids in zones.items() if not planted.intersection(bed_ids)}
+
+
 def one_kc_per_zone(rows):
     """Beds in a shared zone carry the same action; send it once."""
     return list({row["action"]["target"]["entity_id"]: row for row in reversed(rows)}.values())[::-1]
@@ -1738,6 +1751,7 @@ def smart_irrigation_preview(day: date, db: Session = Depends(get_db)):
     return {
         "day": str(day), "automatic_execution": False, "requires_manual_review": True,
         "rows": rows,
+        "empty_beds": sorted(beds[bed_id].name for bed_ids in empty_zones(db).values() for bed_id in bed_ids if bed_id in beds),
         "note": "Osnutki Kc izhajajo iz aktivne kulture in profila kulture, ne iz shranjenega dnevnega izračuna. "
                 "Fazo GrowMaster samodejno oceni iz datuma setve in pričakovanega pobiranja; uporabi dinamični datum pobiranja, če je na voljo. "
                 "Pred pošiljanjem preveri kulturo, Kc in HA cono. Pošlje se samo Kc; GrowMaster ne sproži namakanja.",

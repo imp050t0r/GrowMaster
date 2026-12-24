@@ -148,6 +148,7 @@ class HarvestCreate(BaseModel):
     quantity_kg: float = Field(gt=0, le=100000)
     quality: Literal["A", "B", "waste"]
     notes: str | None = Field(default=None, max_length=2000)
+    finish_planting: bool = False
 
 
 class CostCreate(BaseModel):
@@ -218,6 +219,9 @@ class CropPlanCreate(BaseModel):
     expected_yield_kg: float = Field(gt=0, le=100000)
     succession_count: int = Field(default=1, ge=1, le=20)
     succession_interval_days: int = Field(default=14, ge=1, le=365)
+    # Sow the same bed again the day after each harvest instead of a fixed interval.
+    resow_after_harvest: bool = False
+    expected_bed_release_date: date | None = None
     notes: str | None = Field(default=None, max_length=2000)
 
 

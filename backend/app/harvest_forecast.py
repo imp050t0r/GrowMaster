@@ -3,6 +3,8 @@ from datetime import date, timedelta
 import json
 import math
 
+from app.planting_advisor import repeated_harvest
+
 
 def _window(record, source_plan=None):
     reference_record = source_plan or record
@@ -30,13 +32,6 @@ def _quantity(record):
     return float(value) if value is not None and math.isfinite(value) and value > 0 else None
 
 
-def _repeated(variety):
-    methods = set((variety.harvest_methods or "").split(","))
-    return (bool(methods & {"cut_and_regrow", "outer_leaves", "green_fruit"})
-            or (variety.max_regrowth_cuts or 0) > 1
-            or (variety.harvest_duration_days or 0) > 1)
-
-
 def harvest_forecast(plans, plantings, harvests, start, end, *, today=None):
     today = today or date.today()
     linked = {}
@@ -57,7 +52,7 @@ def harvest_forecast(plans, plantings, harvests, start, end, *, today=None):
         if window_start > end or window_end < start:
             continue
         quantity = _quantity(source_plan) if source_plan is not None else None
-        repeated = _repeated(record.variety)
+        repeated = repeated_harvest(record.variety)
         rows.append({
             "id": record.id, "source": source, "source_plan_id": source_plan.id if source_plan else None,
             "crop_id": record.crop_id, "crop": record.crop.name,

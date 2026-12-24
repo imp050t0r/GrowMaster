@@ -2,7 +2,7 @@
 from datetime import date, timedelta
 
 from app.dynamic_dtm import predict
-from app.planting_advisor import NOT_BED_CROP_FAMILIES, families_by_year, last_growing_day, rotation_families, rotation_years, same_season_families, score_candidate, variety_seasonal_assessment
+from app.planting_advisor import NOT_BED_CROP_FAMILIES, families_by_year, is_leaf_cut, last_growing_day, repeated_harvest, rotation_families, rotation_years, same_season_families, score_candidate, variety_seasonal_assessment
 from app.succession import field_start, release_estimate
 from app.production_irrigation import irrigation_conflict, proposal_record
 
@@ -18,9 +18,7 @@ def _candidate(bed, crop, variety, plans, history, start, end, today):
     nursery = variety.nursery_days if method == "transplant" else 0
     if nursery is None or nursery < 0 or nursery > (end-start).days:
         return None
-    harvest_methods = set((variety.harvest_methods or "").split(","))
-    if (harvest_methods & {"cut_and_regrow", "outer_leaves", "green_fruit"}
-            or (variety.max_regrowth_cuts or 0) > 1 or (variety.harvest_duration_days or 0) > 1):
+    if repeated_harvest(variety):
         # First harvest cannot establish the release of a repeated-harvest crop.
         return None
     field_date = start + timedelta(days=nursery)
@@ -73,6 +71,22 @@ def _candidate(bed, crop, variety, plans, history, start, end, today):
             "expected_yield_kg": None, **result}
 
 
+def _resowings(candidate, bed, variety, plans, end):
+    """Later sowings of the same crop on the bed, each the day after the previous cut."""
+    rows = []
+    start = date.fromisoformat(candidate["expected_harvest_date"]) + timedelta(days=1)
+    starts = [field_start(plan) for plan in plans if field_start(plan) >= start]
+    limit = min([end, *(value - timedelta(days=1) for value in starts)])
+    while len(rows) < 19 and variety_seasonal_assessment(variety.crop, variety, start, bed.location)[0] > -60:
+        prediction = predict(variety, start, reference_kind="sowing")
+        cut = date.fromisoformat(prediction["predicted_harvest_date"])
+        if date.fromisoformat(prediction["predicted_harvest_end"]) > limit or cut <= start:
+            break
+        rows.append({"sowing_date": start, "expected_harvest_date": cut})
+        start = cut + timedelta(days=1)
+    return rows
+
+
 def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *, today=None, irrigation=None):
     today = today or date.today()
     active_beds = {p.bed_id for p in plantings if p.status == "active"}
@@ -106,6 +120,10 @@ def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *,
             continue
         candidates.sort(key=lambda c: (counts.get(c["crop_id"], 0), -c["score"], c["sowing_date"], c["crop_id"], c["variety_id"]))
         chosen = candidates[0]
+        variety = next(v for c in crops if c.id == chosen["crop_id"] for v in c.varieties if v.id == chosen["variety_id"])
+        chosen["resowings"] = (_resowings(chosen, bed, variety, bed_plans, end)
+                               if is_leaf_cut(variety) and not chosen["transplant_date"]
+                               and not chosen.get("shared_irrigation") else [])
         proposals.append(chosen)
         irrigation_peers.append(proposal_record(chosen))
         counts[chosen["crop_id"]] = counts.get(chosen["crop_id"], 0)+1

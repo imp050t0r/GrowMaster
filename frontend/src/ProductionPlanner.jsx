@@ -31,6 +31,7 @@ export function ProductionPlanner({crops,plans,start,end,setStart,setEnd,onChoos
       {report.proposals.map(p=><article key={p.bed_id}>
         <strong>Gredica {p.bed} · {p.crop} · {p.variety}</strong>
         <p>Setev {p.sowing_date}{p.transplant_date?` · presajanje ${p.transplant_date}`:""} · prva žetev {p.predicted_harvest_start} – {p.predicted_harvest_end} · DTM {p.dynamic_dtm_days} dni</p>
+        {p.resowings?.length>0&&<p>Po vsakem rezu nova setev na isto gredico: še {p.resowings.length}-krat, približno {p.resowings.map(r=>r.sowing_date).join(", ")}.</p>}
         <ul>{p.reasons.map((reason,index)=><li key={index}>{reason}</li>)}</ul>
         {p.warnings.map((warning,index)=><p key={index}>{warning}</p>)}
         <button type="button" className="secondary-button" disabled={p.shared_irrigation} onClick={()=>{onChoose(p);setNotice(`Predlog za gredico ${p.bed} je prenesen v obrazec. Vnesi pričakovane kg, preveri podatke in izberi DODAJ V NAČRT. Predlog še ni shranjen.`);}}>PRENESI V OBRAZEC</button>
