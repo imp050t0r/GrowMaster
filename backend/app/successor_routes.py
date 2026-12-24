@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
@@ -14,13 +15,16 @@ from app.maturity import maturity_days_for_date
 from app.models import Bed, Crop, CropPlan, Farm, Harvest, Planting, Task
 from app.planting_advisor import (
     ROTATION_RULES,
+    SEASONS,
     rotation_families,
     score_candidate,
+    season_varieties,
     best_variety,
     planting_families_by_year,
     planting_season_families,
     variety_seasonal_assessment,
 )
+from app.seed_inventory_service import stocked_varieties
 from app.seed_quantity import calculate_seed_quantity
 from app.seeding_profiles import seeding_profile
 from app.dynamic_dtm import store_prediction
@@ -64,7 +68,8 @@ def get_production_proposals(payload: ProductionProposalRequest, db: Session = D
     ).options(selectinload(Planting.crop), selectinload(Planting.variety))).all()
     return production_proposals(beds, crops, plans, [*plantings, *load_past_crops(db)], payload.start, payload.end, payload.max_beds,
                                 irrigation=load_irrigation(db, beds, DEFAULT_FARM_ID),
-                                market=db.scalar(select(Farm.target_market).where(Farm.id == DEFAULT_FARM_ID)))
+                                market=db.scalar(select(Farm.target_market).where(Farm.id == DEFAULT_FARM_ID)),
+                                stocked=stocked_varieties())
 
 
 class TargetMarketInput(BaseModel):
@@ -97,6 +102,25 @@ def save_target_market(payload: TargetMarketInput, db: Session = Depends(get_db)
     farm.target_market = payload.target_market
     db.commit()
     return target_market_state(db)
+
+
+@router.get("/api/planning/seasonal-varieties")
+def get_seasonal_varieties(location: Literal["outdoor", "protected"] = "outdoor", db: Session = Depends(get_db)) -> dict:
+    """Suggested cultivar per crop and season; the grower may always pick another."""
+    stocked = stocked_varieties()
+    market = target_market_state(db)
+    wanted = {crop_id for preset in market["presets"] for crop_id in preset["crop_ids"]} if market["target_market"] else set()
+    rows = []
+    for crop in db.scalars(select(Crop).options(selectinload(Crop.varieties)).order_by(Crop.name)).all():
+        monthly = {month: best_variety(crop, date(2027, month, 15), maturity_days_for_date, location, stocked)
+                   for month in range(1, 13)}
+        rows.append({
+            "crop_id": crop.id, "crop": crop.name, "wanted": crop.id in wanted,
+            "seasons": {key: season_varieties(crop, months, maturity_days_for_date, location, stocked)
+                        for key, _, months in SEASONS},
+            "by_month": {str(month): variety.id for month, variety in monthly.items() if variety},
+        })
+    return {"location": location, "seasons": [{"key": key, "label": label} for key, label, _ in SEASONS], "crops": rows}
 
 
 @router.get("/api/planning/harvest-forecast")
@@ -327,10 +351,11 @@ def next_crop_suggestions(
         ).all()
     )
     candidates: list[dict] = []
+    stocked = stocked_varieties()
     market = db.scalar(select(Farm.target_market).where(Farm.id == DEFAULT_FARM_ID))
 
     for crop in crops:
-        variety = best_variety(crop, target_date, maturity_days_for_date, bed.location)
+        variety = best_variety(crop, target_date, maturity_days_for_date, bed.location, stocked)
         if variety is None:
             continue
         maturity_days = maturity_days_for_date(variety, target_date)

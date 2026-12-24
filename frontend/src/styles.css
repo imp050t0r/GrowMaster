@@ -845,3 +845,15 @@ label.review-suggestion:has(input:checked) { border-color: #75ad8d; box-shadow: 
 .bed-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 14px 0 0; padding: 12px; border: 1px solid #dbe6df; border-radius: 11px; }
 .bed-picker label { display: inline-flex; align-items: center; gap: 6px; }
 .bed-picker input[type="checkbox"] { width: auto; min-height: auto; accent-color: #237a52; }
+
+.season-varieties { overflow-x: auto; margin: 14px 0; }
+.season-varieties table { width: 100%; border-collapse: collapse; }
+.season-varieties th, .season-varieties td { padding: 10px 12px 10px 0; text-align: left; vertical-align: top; border-bottom: 1px solid #d9e5dd; }
+.season-varieties small { display: block; margin-top: 3px; color: #4b6259; }
+.link-choice { padding: 0; font-weight: 800; text-align: left; text-decoration: underline; color: #1c5a42; background: none; border: 0; }
+@media (max-width: 620px) {
+  .season-varieties thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .season-varieties tr { display: block; padding: 10px 0; border-bottom: 1px solid #d9e5dd; }
+  .season-varieties th, .season-varieties td { display: block; padding: 5px 0; border: 0; }
+  .season-varieties td::before { content: attr(data-season); display: block; font-size: 0.72rem; font-weight: 800; color: #4b6259; }
+}

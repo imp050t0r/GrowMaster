@@ -189,3 +189,13 @@ def purchase_recommendation(required_quantity: float, required_unit: str, availa
         "order_quantity": round(packages * package_size, 2) if package_size else None,
         "status": "OK" if shortage <= 0 else "ORDER",
     }
+
+
+def stocked_varieties() -> frozenset[tuple[str, str]]:
+    """(crop, variety) pairs with seed on hand; empty when the inventory cannot be read."""
+    try:
+        lots = load_inventory()["lots"]
+        return frozenset((str(lot["crop"]).casefold(), str(lot["variety"]).casefold())
+                         for lot in lots if lot.get("variety") and float(lot.get("quantity") or 0) > 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return frozenset()
