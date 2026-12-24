@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { monthList, rememberPicks, suggestedVariety } from "./seasonalVarieties.js";
+import { monthList, rememberPicks, suggestedVariety } from "./varietyPicks.js";
 
 const crop = { id: 7, varieties: [{ id: 1, name: "Prva" }, { id: 2, name: "Poletna" }] };
 

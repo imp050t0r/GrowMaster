@@ -13,7 +13,7 @@ import { FertilizationPlanner } from "./FertilizationPlanner";
 import { IrrigationPlanner } from "./IrrigationPlanner";
 import { ProductionPlanner } from "./ProductionPlanner";
 import { SeasonalVarieties } from "./SeasonalVarieties";
-import { rememberPicks, suggestedVariety } from "./seasonalVarieties";
+import { rememberPicks, suggestedVariety } from "./varietyPicks";
 import { HarvestForecast } from "./HarvestForecast";
 import { WorkloadForecast } from "./WorkloadForecast";
 import { DtmLearning } from "./DtmLearning";

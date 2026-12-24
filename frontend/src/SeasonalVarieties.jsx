@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { cropLabel } from "./cropNames";
 import { apiRequest } from "./platform";
-import { monthList } from "./seasonalVarieties";
+import { monthList } from "./varietyPicks";
 
 export function SeasonalVarieties({ crops, onChoose }) {
   const [location, setLocation] = useState("outdoor"), [query, setQuery] = useState("");
