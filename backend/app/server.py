@@ -23,7 +23,7 @@ from app.past_crops import router as past_crops_router
 from app.fertilization_routes import router as fertilization_router
 
 
-APP_VERSION = "1.25.22"
+APP_VERSION = "1.25.23"
 main_module.APP_VERSION = APP_VERSION
 app = main_module.app
 app.version = APP_VERSION

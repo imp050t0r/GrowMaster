@@ -1,3 +1,4 @@
+import { cropLabel, marketNames } from "./cropNames";
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
@@ -1609,7 +1610,7 @@ function VarietyCatalogItem({ variety }) {
 function CropCatalogView({ crops, cropForm, setCropForm, createCrop, varietyForm, setVarietyForm, createVariety }) {
   const [catalogQuery, setCatalogQuery] = useState("");
   const normalizedQuery = catalogQuery.trim().toLocaleLowerCase("sl");
-  const visibleCrops = normalizedQuery ? crops.filter((crop) => [crop.name, crop.family, crop.category, ...crop.varieties.flatMap((variety) => [variety.name, variety.composition, variety.source_name, variety.seed_forms, variety.traits, variety.slovenia_note].filter(Boolean))].some((value) => value.toLocaleLowerCase("sl").includes(normalizedQuery))) : crops;
+  const visibleCrops = normalizedQuery ? crops.filter((crop) => [crop.name, ...Object.values(crop.market_names || {}), crop.family, crop.category, ...crop.varieties.flatMap((variety) => [variety.name, variety.composition, variety.source_name, variety.seed_forms, variety.traits, variety.slovenia_note].filter(Boolean))].some((value) => value.toLocaleLowerCase("sl").includes(normalizedQuery))) : crops;
   const supplierVarietyCount = crops.reduce((count, crop) => count + crop.varieties.filter((variety) => variety.source_name).length, 0);
   const categoryOrder = new Map([["Domača", 0], ["Azijska", 1], ["Indijska", 2], ["Baby leaf", 3]]);
   const catalogGroups = Object.entries(visibleCrops.reduce((groups, crop) => {
@@ -1631,7 +1632,7 @@ function CropCatalogView({ crops, cropForm, setCropForm, createCrop, varietyForm
 
           <form className="catalog-form" onSubmit={createVariety}>
             <div><p className="eyebrow">Nova sorta</p><h3>Dodaj sorto izbrani zelenjavi</h3></div>
-            <label>Zelenjava<select value={varietyForm.crop_id} onChange={(event) => setVarietyForm({ ...varietyForm, crop_id: event.target.value })} required disabled={!crops.length}><option value="">Izberi zelenjavo</option>{crops.map((crop) => <option key={crop.id} value={crop.id}>{crop.name}</option>)}</select></label>
+            <label>Zelenjava<select value={varietyForm.crop_id} onChange={(event) => setVarietyForm({ ...varietyForm, crop_id: event.target.value })} required disabled={!crops.length}><option value="">Izberi zelenjavo</option>{crops.map((crop) => <option key={crop.id} value={crop.id}>{cropLabel(crop)}</option>)}</select></label>
             <label>Ime sorte<input value={varietyForm.name} onChange={(event) => setVarietyForm({ ...varietyForm, name: event.target.value })} placeholder="npr. Volovsko srce" required /></label>
             <div className="seasonal-maturity-fields">
               <label>Pomlad (dni)<input type="number" min="1" max="730" value={varietyForm.days_spring} onChange={(event) => setVarietyForm({ ...varietyForm, days_spring: event.target.value })} placeholder="npr. 45" required /></label>
@@ -1654,7 +1655,7 @@ function CropCatalogView({ crops, cropForm, setCropForm, createCrop, varietyForm
               <div className="crop-catalog-grid">
                 {categoryCrops.map((crop) => (
                   <article className="crop-catalog-card" key={crop.id}>
-                    <div><h3>{crop.name}</h3><span>{crop.family}</span></div>
+                    <div><h3>{crop.name}</h3><span>{crop.family}</span>{crop.market_names && <small lang="ne">{crop.market_names.ne} · {crop.market_names.hi} ({marketNames(crop).join(", ")}) · {crop.market_names.en}</small>}</div>
                     <div className="variety-list">
                       {crop.varieties.map((variety) => <VarietyCatalogItem key={variety.id} variety={variety} />)}
                       {!crop.varieties.length && <small>Sorta še ni dodana.</small>}
@@ -1678,7 +1679,7 @@ function PlantingView({ crops, beds, plantings, form, setForm, selectedCrop, cha
       <section className="panel">
         <div className="section-heading"><div><p className="eyebrow">Načrt setve</p><h2>Dodaj novo setev</h2></div></div>
         <form className="planting-form" onSubmit={(event) => { event.preventDefault(); savePlanting(false); }}>
-          <label>Kultura<select value={form.crop_id} onChange={changeCrop} required>{crops.map((crop) => <option key={crop.id} value={crop.id}>{crop.name}</option>)}</select></label>
+          <label>Kultura<select value={form.crop_id} onChange={changeCrop} required>{crops.map((crop) => <option key={crop.id} value={crop.id}>{cropLabel(crop)}</option>)}</select></label>
           <label>Sorta<select value={form.variety_id} onChange={(event) => { setForm({ ...form, variety_id: event.target.value }); clearSuggestions(); }} required>{(selectedCrop?.varieties || []).map((variety) => <option key={variety.id} value={variety.id}>{variety.name} · {maturityDaysForDate(variety, form.sowing_date)} dni ({maturitySeasonForDate(form.sowing_date).label})</option>)}</select></label>
           <label>Datum setve<input type="date" value={form.sowing_date} onChange={(event) => { setForm({ ...form, sowing_date: event.target.value }); clearSuggestions(); }} required /></label>
           <label>Gredica<select value={form.bed_id} onChange={(event) => { setForm({ ...form, bed_id: event.target.value }); setRotationWarning(null); }} required>{beds.map((bed) => <option key={bed.id} value={bed.id}>{bed.name} · {bed.status === "empty" ? "prazna" : "zasedena"} · {bed.area_m2} m²</option>)}</select></label>
@@ -2372,7 +2373,7 @@ function GredicnikView({ crops, beds, savePlan }) {
           <div className="section-heading"><div><p className="eyebrow">1. Osnova</p><h2>Gredica in kultura</h2></div></div>
           <div className="gredicnik-fields">
             <label>Gredica<select value={form.bed_id} onChange={(e) => setForm({ ...form, bed_id: e.target.value })} required>{beds.map((bed) => <option key={bed.id} value={bed.id}>{bed.name} · {bed.width_m} × {bed.length_m} m</option>)}</select></label>
-            <label>Kultura<select value={form.crop_id} onChange={(e) => changeCrop(e.target.value)} required>{crops.map((crop) => <option key={crop.id} value={crop.id}>{crop.name}</option>)}</select></label>
+            <label>Kultura<select value={form.crop_id} onChange={(e) => changeCrop(e.target.value)} required>{crops.map((crop) => <option key={crop.id} value={crop.id}>{cropLabel(crop)}</option>)}</select></label>
             <label>Sorta<select value={form.variety_id} onChange={(e) => changeVariety(e.target.value)} required>{(selectedCrop?.varieties || []).map((variety) => <option key={variety.id} value={variety.id}>{variety.name}</option>)}</select></label>
             <label>{form.propagation_method === "transplant" ? "Datum presajanja na gredico" : "Datum neposredne setve"}<input type="date" value={form.sowing_date} onChange={(e) => setForm({ ...form, sowing_date: e.target.value })} required /></label>
             <label>Način vzgoje<select value={form.propagation_method} onChange={(e) => setForm({ ...form, propagation_method: e.target.value })}>{propagationChoices.map((method) => <option key={method.value} value={method.value}>{method.label}</option>)}</select></label>
@@ -2463,7 +2464,7 @@ function PlanningView({ crops, beds, plans, calendar, forecast, form, setForm, s
     <section className="panel"><div className="section-heading"><div><p className="eyebrow">Sezonski načrt</p><h2>Načrtuj setev ali serijo</h2></div></div>
       <form id="production-plan-form" className="planning-form" onSubmit={createPlan}>
         <label>Gredica<select value={form.bed_id} onChange={(e) => setForm({ ...form, bed_id: e.target.value })} required>{beds.map((bed) => <option key={bed.id} value={bed.id}>{bed.name} · {bed.area_m2} m²</option>)}</select></label>
-        <label>Kultura<select value={form.crop_id} onChange={changeCrop} required>{crops.map((crop) => <option key={crop.id} value={crop.id}>{crop.name}</option>)}</select></label>
+        <label>Kultura<select value={form.crop_id} onChange={changeCrop} required>{crops.map((crop) => <option key={crop.id} value={crop.id}>{cropLabel(crop)}</option>)}</select></label>
         <label>Sorta<select value={form.variety_id} onChange={(e) => setForm({ ...form, variety_id: e.target.value })} required>{(selectedCrop?.varieties || []).map((item) => <option key={item.id} value={item.id}>{item.name} · {maturityDaysForDate(item, form.sowing_date)} dni ({maturitySeasonForDate(form.sowing_date).label})</option>)}</select></label>
         <label>Setev<input type="date" value={form.sowing_date} onChange={(e) => setForm({ ...form, sowing_date: e.target.value })} required /></label>
         <label>Presajanje<input type="date" value={form.transplant_date} onChange={(e) => setForm({ ...form, transplant_date: e.target.value })} /></label>

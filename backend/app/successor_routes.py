@@ -11,7 +11,7 @@ from app.database import get_db
 from app.past_crops import load_past_crops
 from app.adaptive_recommendations import apply_yield_evidence, yield_evidence
 from app.maturity import maturity_days_for_date
-from app.models import Bed, Crop, CropPlan, Harvest, Planting, Task
+from app.models import Bed, Crop, CropPlan, Farm, Harvest, Planting, Task
 from app.planting_advisor import (
     ROTATION_RULES,
     rotation_families,
@@ -24,6 +24,7 @@ from app.planting_advisor import (
 from app.seed_quantity import calculate_seed_quantity
 from app.seeding_profiles import seeding_profile
 from app.dynamic_dtm import store_prediction
+from app.south_asian_market import SEASON_PRESETS, TARGET_MARKETS, apply_market
 from app.succession import review as succession_review
 from app.harvest_comparison import harvest_report
 from app.dtm_learning import learning_report, apply_suggestion, save_result, snapshot
@@ -62,7 +63,40 @@ def get_production_proposals(payload: ProductionProposalRequest, db: Session = D
         Planting.farm_id == DEFAULT_FARM_ID, Planting.status.in_(["active", "completed"]),
     ).options(selectinload(Planting.crop), selectinload(Planting.variety))).all()
     return production_proposals(beds, crops, plans, [*plantings, *load_past_crops(db)], payload.start, payload.end, payload.max_beds,
-                                irrigation=load_irrigation(db, beds, DEFAULT_FARM_ID))
+                                irrigation=load_irrigation(db, beds, DEFAULT_FARM_ID),
+                                market=db.scalar(select(Farm.target_market).where(Farm.id == DEFAULT_FARM_ID)))
+
+
+class TargetMarketInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target_market: str | None = None
+
+
+def target_market_state(db: Session) -> dict:
+    ids = {name: crop_id for crop_id, name in db.execute(select(Crop.id, Crop.name))}
+    return {
+        "target_market": db.scalar(select(Farm.target_market).where(Farm.id == DEFAULT_FARM_ID)),
+        "options": [{"value": value, "label": label} for value, label in TARGET_MARKETS.items()],
+        "presets": [{"key": preset["key"], "label": preset["label"],
+                     "crop_ids": [ids[name] for name in preset["crops"] if name in ids]} for preset in SEASON_PRESETS],
+    }
+
+
+@router.get("/api/planning/target-market")
+def get_target_market(db: Session = Depends(get_db)) -> dict:
+    return target_market_state(db)
+
+
+@router.put("/api/planning/target-market")
+def save_target_market(payload: TargetMarketInput, db: Session = Depends(get_db)) -> dict:
+    if payload.target_market is not None and payload.target_market not in TARGET_MARKETS:
+        raise HTTPException(status_code=422, detail="Izbrana skupina kupcev ne obstaja.")
+    farm = db.get(Farm, DEFAULT_FARM_ID)
+    if farm is None:
+        raise HTTPException(status_code=404, detail="Kmetija ne obstaja.")
+    farm.target_market = payload.target_market
+    db.commit()
+    return target_market_state(db)
 
 
 @router.get("/api/planning/harvest-forecast")
@@ -293,6 +327,7 @@ def next_crop_suggestions(
         ).all()
     )
     candidates: list[dict] = []
+    market = db.scalar(select(Farm.target_market).where(Farm.id == DEFAULT_FARM_ID))
 
     for crop in crops:
         variety = best_variety(crop, target_date, maturity_days_for_date, bed.location)
@@ -342,6 +377,7 @@ def next_crop_suggestions(
             season_families,
         )
         apply_yield_evidence(result, learned_yields.get((bed.id, crop.id)))
+        apply_market(result, market, crop.name, bed.location)
         result["reasons"].insert(0, seasonal_reason)
         if seasonal_warning:
             result["warnings"].append(seasonal_warning)

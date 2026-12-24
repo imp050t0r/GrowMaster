@@ -1,3 +1,4 @@
+import { cropLabel } from "./cropNames";
 import React, {useEffect, useState} from "react";
 import {apiRequest} from "./platform";
 import {IrrigationSequencePreview} from "./IrrigationSequencePreview";
@@ -139,7 +140,7 @@ export function IrrigationValveGroups({crops,beds=[]}) {
       <label>Kultura
         <select value={cropId} onChange={e=>{setCropId(e.target.value);setVarietyId("");}} required>
           <option value="">Izberite kulturo</option>
-          {(crops||[]).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+          {(crops||[]).map(c=><option key={c.id} value={c.id}>{cropLabel(c)}</option>)}
         </select>
       </label>
       <label>Sorta

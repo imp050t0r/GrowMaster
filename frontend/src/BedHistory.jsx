@@ -1,3 +1,4 @@
+import { cropLabel } from "./cropNames";
 import React, {useState} from "react";
 import {apiRequest} from "./platform";
 
@@ -25,7 +26,7 @@ export function BedHistory({beds, crops, onChanged}) {
     <p className="muted">Vpiši, kaj je raslo pred uporabo GrowMasterja. Kolobar upošteva zadnja 4 leta. Vnosi vplivajo samo na kolobar, niso evidenca setve in niso del EKO izvoza.</p>
     <form onSubmit={addCrop}>
       <div className="planning-form">
-        <label>Kultura<select required value={cropId} onChange={e => setCropId(e.target.value)}><option value="">Izberi kulturo</option>{crops.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+        <label>Kultura<select required value={cropId} onChange={e => setCropId(e.target.value)}><option value="">Izberi kulturo</option>{crops.map(c => <option key={c.id} value={c.id}>{cropLabel(c)}</option>)}</select></label>
         <label>Leto<select value={year} onChange={e => setYear(e.target.value)}>{[0, 1, 2, 3, 4].map(n => <option key={n}>{thisYear - n}</option>)}</select></label>
         <label>Na gredici do<select value={month} onChange={e => setMonth(e.target.value)}>{MONTHS.map((name, i) => <option key={name} value={i + 1}>{name}</option>)}</select></label>
         <button className="primary-button" disabled={busy || !cropId || !selected.length}>DODAJ V KOLOBAR</button>

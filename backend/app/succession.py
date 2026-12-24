@@ -4,7 +4,7 @@ import hashlib
 import json
 
 from app.dynamic_dtm import predict
-from app.planting_advisor import planting_families_by_year, repeated_harvest, rotation_families, variety_seasonal_assessment
+from app.planting_advisor import picking_days, planting_families_by_year, repeated_harvest, rotation_families, variety_seasonal_assessment
 
 
 def field_start(record):
@@ -19,15 +19,16 @@ def release_estimate(record, *, shift=0, active=False, today=None):
         end, basis = explicit + offset, "manual"
     else:
         variety = record.variety
-        if repeated_harvest(variety):
+        picking = timedelta(days=picking_days(variety))
+        if repeated_harvest(variety) and not picking:
             return None, "needs_release_date"
         predicted_end = record.predicted_harvest_end
         if shift:
             predicted_end = date.fromisoformat(predict(
                 variety, field_start(record) + offset)["predicted_harvest_end"])
         end = max(record.expected_harvest_date + offset,
-                  predicted_end or record.expected_harvest_date + offset)
-        basis = "dynamic_window" if predicted_end else "planned_harvest"
+                  predicted_end or record.expected_harvest_date + offset) + picking
+        basis = "picking_period" if picking else "dynamic_window" if predicted_end else "planned_harvest"
     if active and end < today:
         return None, "active_overdue"
     return end, basis
@@ -43,8 +44,8 @@ def next_sowing_estimate(record, location=None, *, today=None):
         if record.dynamic_dtm_explanation:
             end = max(end, date.fromisoformat(json.loads(record.dynamic_dtm_explanation)["predicted_harvest_date"]))
         if repeated_harvest(record.variety):
-            duration = record.variety.harvest_duration_days or 0
-            if duration <= 1:
+            duration = picking_days(record.variety)
+            if not duration:
                 return None
             end, basis = end + timedelta(days=duration), f"Po približno {duration} dneh pobiranja."
     sowing = max(today, end + timedelta(days=1))

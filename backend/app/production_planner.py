@@ -2,12 +2,13 @@
 from datetime import date, timedelta
 
 from app.dynamic_dtm import predict
-from app.planting_advisor import NOT_BED_CROP_FAMILIES, families_by_year, is_leaf_cut, last_growing_day, repeated_harvest, rotation_families, rotation_years, same_season_families, score_candidate, variety_seasonal_assessment
+from app.planting_advisor import NOT_BED_CROP_FAMILIES, families_by_year, is_leaf_cut, last_growing_day, picking_days, repeated_harvest, rotation_families, rotation_years, same_season_families, score_candidate, variety_seasonal_assessment
+from app.south_asian_market import apply_market
 from app.succession import field_start, release_estimate
 from app.production_irrigation import irrigation_conflict, proposal_record
 
 
-def _candidate(bed, crop, variety, plans, history, start, end, today):
+def _candidate(bed, crop, variety, plans, history, start, end, today, market=None):
     if crop.family in NOT_BED_CROP_FAMILIES:
         return None
     methods = set((variety.cultivation_methods or variety.planting_method or "").split(","))
@@ -18,8 +19,9 @@ def _candidate(bed, crop, variety, plans, history, start, end, today):
     nursery = variety.nursery_days if method == "transplant" else 0
     if nursery is None or nursery < 0 or nursery > (end-start).days:
         return None
-    if repeated_harvest(variety):
-        # First harvest cannot establish the release of a repeated-harvest crop.
+    picking = timedelta(days=picking_days(variety))
+    if repeated_harvest(variety) and not picking:
+        # First harvest cannot establish the release without a known picking period.
         return None
     field_date = start + timedelta(days=nursery)
     ordered = sorted(plans, key=lambda p: (field_start(p), p.id))
@@ -27,7 +29,7 @@ def _candidate(bed, crop, variety, plans, history, start, end, today):
         occupied_end, _ = release_estimate(plan)
         occupied_end = occupied_end if occupied_end and occupied_end >= field_start(plan) else date.max
         prediction = predict(variety, field_date, reference_kind="transplant" if method == "transplant" else "sowing")
-        candidate_end = date.fromisoformat(prediction["predicted_harvest_end"])
+        candidate_end = date.fromisoformat(prediction["predicted_harvest_end"]) + picking
         if field_date <= occupied_end and candidate_end >= field_start(plan):
             if occupied_end == date.max:
                 return None
@@ -35,7 +37,7 @@ def _candidate(bed, crop, variety, plans, history, start, end, today):
     if field_date > end:
         return None
     prediction = predict(variety, field_date, reference_kind="transplant" if method == "transplant" else "sowing")
-    candidate_end = date.fromisoformat(prediction["predicted_harvest_end"])
+    candidate_end = date.fromisoformat(prediction["predicted_harvest_end"]) + picking
     if candidate_end > end:
         return None
     families = rotation_families(crop.name, crop.family, variety.name)
@@ -54,6 +56,9 @@ def _candidate(bed, crop, variety, plans, history, start, end, today):
     result = score_candidate(families, recent, prediction["dynamic_dtm_days"], seasonal_score, False, None,
                              same_season_families(preceding, field_date))
     result["reasons"].insert(0, seasonal_reason)
+    apply_market(result, market, crop.name, bed.location)
+    if picking:
+        result["reasons"].append(f"Upoštevanih je približno {picking.days} dni pobiranja po prvi žetvi.")
     result["reasons"].append("Celotno ocenjeno okno prve žetve se prilega obdobju brez prekrivanja z obstoječimi načrti.")
     if warning:
         result["warnings"].append(warning)
@@ -67,6 +72,7 @@ def _candidate(bed, crop, variety, plans, history, start, end, today):
             "expected_harvest_date": prediction["predicted_harvest_date"],
             "predicted_harvest_start": prediction["predicted_harvest_start"],
             "predicted_harvest_end": prediction["predicted_harvest_end"],
+            "occupied_until": candidate_end.isoformat(),
             "dynamic_dtm_days": prediction["dynamic_dtm_days"], "confidence": prediction["confidence"],
             "expected_yield_kg": None, **result}
 
@@ -87,7 +93,7 @@ def _resowings(candidate, bed, variety, plans, end):
     return rows
 
 
-def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *, today=None, irrigation=None):
+def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *, today=None, irrigation=None, market=None):
     today = today or date.today()
     active_beds = {p.bed_id for p in plantings if p.status == "active"}
     proposals, skipped, counts = [], [], {}
@@ -106,7 +112,7 @@ def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *,
         for crop in crops:
             for variety in sorted(crop.varieties, key=lambda v: v.id):
                 try:
-                    candidate = _candidate(bed, crop, variety, bed_plans, history, start, end, today)
+                    candidate = _candidate(bed, crop, variety, bed_plans, history, start, end, today, market)
                 except (OverflowError, TypeError, ValueError):
                     candidate = None
                 if candidate:

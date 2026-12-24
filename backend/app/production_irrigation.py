@@ -81,7 +81,7 @@ def irrigation_conflict(candidate, peers, context, today):
     if len(members) < 2:
         return None
     record = proposal_record(candidate)
-    first, last = field_start(record), record.predicted_harvest_end
+    first, last = field_start(record), date.fromisoformat(record.occupied_until)
     try:
         requirements(record, first, context)
     except (ValueError, TypeError, KeyError, AttributeError):
@@ -89,7 +89,7 @@ def irrigation_conflict(candidate, peers, context, today):
     for peer in peers:
         if peer.bed_id == record.bed_id or peer.bed_id not in members:
             continue
-        peer_end, _ = release_estimate(peer, active=peer.status == "active", today=today) if hasattr(peer, "status") else (peer.predicted_harvest_end, None)
+        peer_end, _ = release_estimate(peer, active=peer.status == "active", today=today) if hasattr(peer, "status") else (date.fromisoformat(peer.occupied_until), None)
         start = max(first, field_start(peer))
         end = min(last, peer_end or date.max)
         if start > end:

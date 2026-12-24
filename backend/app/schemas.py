@@ -55,6 +55,7 @@ class CropOut(BaseModel):
     family: str
     category: str
     varieties: list[VarietyOut]
+    market_names: dict[str, str] | None = None
 
 
 class CropCreate(BaseModel):

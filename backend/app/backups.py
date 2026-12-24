@@ -312,6 +312,8 @@ def parse_backup(content: bytes) -> ParsedBackup:
                 )
             if table_name == "beds":
                 valid_columns = expected_columns - {"location"} <= row_columns <= expected_columns
+            if table_name == "farms":
+                valid_columns = expected_columns - {"target_market"} <= row_columns <= expected_columns
             if table_name in {"plantings", "crop_plans"}:
                 valid_columns = (expected_columns - set(DTM_COLUMNS) - {"expected_bed_release_date"} <= row_columns
                                  and row_columns <= expected_columns)
@@ -324,6 +326,8 @@ def parse_backup(content: bytes) -> ParsedBackup:
             }
             if table_name == "beds":
                 decoded_row.setdefault("location", None)
+            if table_name == "farms":
+                decoded_row.setdefault("target_market", None)
             if table_name in {"plantings", "crop_plans"}:
                 for name in (*DTM_COLUMNS, "expected_bed_release_date"):
                     decoded_row.setdefault(name, None)

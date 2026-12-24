@@ -16,6 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.south_asian_market import CROP_NAMES
 
 
 class Farm(Base):
@@ -23,6 +24,7 @@ class Farm(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120), unique=True)
+    target_market: Mapped[str | None] = mapped_column(String(30), nullable=True)
 
     beds: Mapped[list["Bed"]] = relationship(back_populates="farm")
     tasks: Mapped[list["Task"]] = relationship(back_populates="farm")
@@ -160,6 +162,10 @@ class Crop(Base):
         back_populates="crop", cascade="all, delete-orphan"
     )
     product_prices: Mapped[list["ProductPrice"]] = relationship(back_populates="crop")
+
+    @property
+    def market_names(self) -> dict | None:
+        return CROP_NAMES.get(self.name)
 
 
 class Variety(Base):

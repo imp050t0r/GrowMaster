@@ -103,6 +103,8 @@ CROP_SEARCH_ALIASES = {
     "špinača": "spinach",
     "redkev": "radish",
     "redkvica": "radish",
+    "redkev za liste": "leaf radish radish greens mooli",
+    "metlika": "magenta spreen tree spinach lambs quarters bathua",
     "pesa": "beet beetroot",
     "blitva": "chard",
     "mangold": "chard",

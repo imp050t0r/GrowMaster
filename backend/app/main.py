@@ -61,6 +61,7 @@ from app.maturity import (
     maturity_days_for_date,
     maturity_details,
 )
+from app.south_asian_market import apply_market
 from app.succession import next_sowing_estimate
 from app.planting_advisor import (
     families_by_year,
@@ -1285,6 +1286,8 @@ def planting_suggestions(
         ).all()
     )
 
+    market = db.scalar(select(Farm.target_market).where(Farm.id == DEFAULT_FARM_ID))
+
     def candidate_for(bed: Bed, crop: Crop, variety: Variety) -> dict:
         maturity_days = maturity_days_for_date(variety, payload.sowing_date)
         expected_harvest_date = payload.sowing_date + timedelta(days=maturity_days)
@@ -1328,6 +1331,7 @@ def planting_suggestions(
             season_families,
         )
         apply_yield_evidence(result, learned_yields.get((bed.id, crop.id)))
+        apply_market(result, market, crop.name, bed.location)
         result["reasons"].insert(0, seasonal_reason)
         if seasonal_warning:
             result["warnings"].append(seasonal_warning)

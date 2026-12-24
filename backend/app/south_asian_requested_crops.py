@@ -20,6 +20,9 @@ JOHNNYS_CRUISER = "https://www.johnnyseeds.com/herbs/cilantro-coriander/cruiser-
 JOHNNYS_LEISURE = "https://www.johnnyseeds.com/herbs/cilantro-coriander/leisure-cilantro-coriander-seed-3409.11.html"
 JOHNNYS_SANTO = "https://prod-na02.johnnyseeds.com/herbs/cilantro-coriander/santo-cilantro-coriander-seed-919.html"
 STOKES_CORIANDER = "https://s3.amazonaws.com/pageturnpro2.com/Publications/202311/2593/110179/PDF/133439282584363611_2024_Stokes_Seeds_Catalog_Digital_US.pdf"
+SAISAI = "https://www.trueleafmarket.com/products/leaf-radish-seeds-saisai-hybrid"
+HONG_VIT = "https://www.highmowingseeds.com/organic-non-gmo-Hong-Vit-Radish-Greens-B.html"
+MAGENTA_SPREEN = "https://johnnyseeds.com/growers-library/vegetables/greens/magenta-spreen-key-growing-information.html"
 IIHR_VARIETY_REGISTRY = "https://nhfqr.iihr.res.in/"
 
 
@@ -278,6 +281,19 @@ SOUTH_ASIAN_REQUESTED_CROPS = [
          outdoor="4,5,6,7,8,9", protected="3,4,9,10", heat="visoka", cold="srednja",
          spacing=1, rows=8, traits="Zelo počasi cvetoč, toplotno toleranten profesionalni tip z visoko toleranco na bakterijski ožig listov.",
          note=CORIANDER_LEAF_NOTE, harvest="leaf", source_name="Stokes Seeds"),
+    crop("Redkev za liste", "Saisai F1", "Brassicaceae", "Indijska", 35, SAISAI,
+         outdoor="3,4,5,8,9,10", protected="2,3,4,5,9,10,11", heat="srednja", cold="visoka",
+         spacing=2.5, rows=15, traits="Listna redkev z gladkimi listi brez bodic; za šopke mula saag.",
+         note=COOL_NOTE, harvest="leaf", source_name="Kitazawa / True Leaf Market"),
+    crop("Redkev za liste", "Hong Vit", "Brassicaceae", "Indijska", 35, HONG_VIT,
+         outdoor="3,4,5,8,9,10", protected="2,3,4,5,9,10,11", heat="srednja", cold="visoka",
+         spacing=2.5, rows=15, traits="Skoraj gladka listna redkev z rdečimi stebli; mladi listi po približno 25 dneh.",
+         note=COOL_NOTE, harvest="leaf", source_name="High Mowing Organic Seeds"),
+    crop("Metlika", "Magenta Spreen", "Amaranthaceae", "Indijska", 30, MAGENTA_SPREEN,
+         outdoor="4,5,6,7,8", protected="3,4,5,6,7,8,9", heat="visoka", cold="srednja",
+         spacing=5, rows=20, traits="Gojena velika metlika, sorodna bethe/bathua; mladi listi za kuhanje.",
+         note="Reži mlado in ne pusti semeniti, ker se hitro razseje kot plevel.",
+         harvest="leaf", source_name="Johnny's Selected Seeds"),
     crop("Chichinda", "CO-2", "Cucurbitaceae", "Indijska", 65, TNAU_GOURDS,
          method="transplant", spacing=100, rows=180, traits="Snake gourd/chichinda za dolge mlade zelene plodove na opori.", note=WARM_NOTE,
          nursery=24, harvest="green_fruit", interval=3, duration=60),

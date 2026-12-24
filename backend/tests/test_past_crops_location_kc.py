@@ -98,7 +98,10 @@ def test_backup_from_before_bed_location_is_still_accepted(setup):
     payload["table_count"] -= 1
     for row in payload["tables"]["beds"]:
         del row["location"]
+    for row in payload["tables"]["farms"]:
+        del row["target_market"]
     document["checksum_sha256"] = hashlib.sha256(canonical_json(payload)).hexdigest()
     restored = parse_backup(json.dumps(document).encode())
     assert all(row["location"] is None for row in restored.rows_by_table["beds"])
+    assert all(row["target_market"] is None for row in restored.rows_by_table["farms"])
     assert restored.rows_by_table["bed_past_crops"] == []

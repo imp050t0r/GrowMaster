@@ -102,6 +102,20 @@ def _harvest_methods(variety) -> set[str]:
     return {item.strip() for item in (variety.harvest_methods or "").split(",") if item.strip()}
 
 
+# Fruit crops are picked for weeks even when a catalog variety only lists the first
+# harvest. Cautious starting picking periods in days; a variety's own value wins.
+PICKED_FRUIT_CROPS = {
+    "Bamija": 60, "Karela": 60, "Lauki": 60, "Rebrasta bučka": 60, "Gobasta bučka": 60, "Chichinda": 60,
+    "Tinda": 45, "Guar": 45, "Kumara": 45, "Bučka": 45, "Indijski jajčevec": 70, "Jajčevec": 70,
+    "Paprika": 60, "Feferon": 60, "Indijski čili": 49, "Nepalski zeleni čili": 49, "Paradižnik": 60,
+    "Fižol": 30, "Grah": 21, "Bob": 21,
+}
+
+
+def _default_picking(variety) -> int:
+    return PICKED_FRUIT_CROPS.get(getattr(getattr(variety, "crop", None), "name", None), 0)
+
+
 def repeated_harvest(variety) -> bool:
     """True when the bed stays occupied after the first harvest.
 
@@ -110,7 +124,13 @@ def repeated_harvest(variety) -> bool:
     """
     methods = _harvest_methods(variety)
     return (bool(methods & {"green_fruit", "pods", "flushes"}) or methods == {"outer_leaves"}
-            or (variety.harvest_duration_days or 0) > 1)
+            or (variety.harvest_duration_days or 0) > 1 or _default_picking(variety) > 0)
+
+
+def picking_days(variety) -> int:
+    """Days of repeated picking after the first harvest, 0 when single or unknown."""
+    duration = variety.harvest_duration_days or _default_picking(variety)
+    return duration if repeated_harvest(variety) and duration > 1 else 0
 
 
 def is_leaf_cut(variety) -> bool:
