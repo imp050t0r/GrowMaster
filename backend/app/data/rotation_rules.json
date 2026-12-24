@@ -15,7 +15,7 @@
     "Špinača", "Motovilec", "Por", "Česen", "Ohrovt", "Radič", "Endivija", "Toria"
   ],
   "rotation": {
-    "history_cycles": 4,
+    "history_years": 4,
     "same_family_penalties": {
       "previous_cycle": -65,
       "two_cycles_ago": -35,

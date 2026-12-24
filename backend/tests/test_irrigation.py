@@ -824,7 +824,7 @@ def test_automatic_irrigation_is_off_by_default_and_persisted(irrigation,monkeyp
     _,client,_=irrigation
     monkeypatch.setenv("GROWMASTER_DATA_ROOT",str(tmp_path))
     initial=client.get("/api/irrigation/automatic-irrigation").json()
-    assert initial["enabled"] is False and initial["run_after_local_time"]=="07:00"
+    assert initial["enabled"] is False and initial["run_after_local_time"]=="05:00"
     saved=client.put("/api/irrigation/automatic-irrigation",
                      json={"enabled":True,"run_after_local_time":"06:45"})
     assert saved.status_code==200 and saved.json()["enabled"] is True
@@ -852,7 +852,7 @@ def test_automatic_irrigation_runs_ready_station_once_per_day(irrigation,monkeyp
     db,client,_=irrigation
     monkeypatch.setenv("GROWMASTER_DATA_ROOT",str(tmp_path))
     client.put("/api/irrigation/automatic-irrigation",
-               json={"enabled":True,"run_after_local_time":"00:00"})
+               json={"enabled":True,"executor":"growmaster","run_after_local_time":"00:00"})
     enabled_at=datetime.fromisoformat(irrigation_routes._read_automatic_state()["enabled_at"])
     fresh_calculation=(enabled_at+timedelta(seconds=1)).isoformat()
     monkeypatch.setattr(irrigation_routes,"home_assistant_config",lambda:("http://ha.local:8123","test-token"))
@@ -1304,7 +1304,7 @@ def test_daily_sequence_middle_valve_accounts_for_both_overlaps(daily_sequence):
 def test_confirmed_ha_run_format_is_never_sent_by_legacy_automation(irrigation, monkeypatch, tmp_path, grouped):
     db, client, _ = irrigation
     monkeypatch.setenv("GROWMASTER_DATA_ROOT", str(tmp_path))
-    client.put("/api/irrigation/automatic-irrigation", json={"enabled":True,"run_after_local_time":"00:00"})
+    client.put("/api/irrigation/automatic-irrigation", json={"enabled":True,"executor":"growmaster","run_after_local_time":"00:00"})
     action = {"action":"opensprinkler.run", "data":{
         "entity_id":"switch.opensprinkler_s01_station_enabled", "run_seconds":10}}
     monkeypatch.setattr(irrigation_routes, "daily_readiness", lambda *args: {

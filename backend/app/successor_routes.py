@@ -15,7 +15,9 @@ from app.planting_advisor import (
     ROTATION_RULES,
     rotation_families,
     score_candidate,
-    seasonal_assessment,
+    best_variety,
+    planting_families_by_year,
+    variety_seasonal_assessment,
 )
 from app.seed_quantity import calculate_seed_quantity
 from app.seeding_profiles import seeding_profile
@@ -205,7 +207,6 @@ def next_crop_suggestions(
 ) -> dict:
     """Rank the best successor crops for one bed after harvest."""
     target_date = start_date or date.today()
-    history_cycles = int(ROTATION_RULES.get("history_cycles", 4))
     free_window_fit_bonus = int(ROTATION_RULES.get("free_window_fit_bonus", 10))
     free_window_overrun_penalty = int(
         ROTATION_RULES.get("free_window_overrun_penalty", -55)
@@ -260,17 +261,8 @@ def next_crop_suggestions(
         select(Bed).where(Bed.farm_id == DEFAULT_FARM_ID)
     ).all()}
     learned_yields = yield_evidence(all_completed, bed_areas)
-    recent_history = history[:history_cycles]
-    recent_family_sets = [
-        rotation_families(
-            planting.crop.name,
-            planting.crop.family,
-            planting.variety.name,
-        )
-        for planting in recent_history
-    ]
-    if not recent_family_sets and bed.last_crop_family:
-        recent_family_sets = [{bed.last_crop_family}]
+    recent_history = history[:4]
+    recent_family_sets = planting_families_by_year(history, target_date, bed.last_crop_family)
 
     plans = list(
         db.scalars(
@@ -298,12 +290,9 @@ def next_crop_suggestions(
     candidates: list[dict] = []
 
     for crop in crops:
-        if not crop.varieties:
+        variety = best_variety(crop, target_date, maturity_days_for_date)
+        if variety is None:
             continue
-        variety = min(
-            crop.varieties,
-            key=lambda item: (maturity_days_for_date(item, target_date), item.name),
-        )
         maturity_days = maturity_days_for_date(variety, target_date)
         expected_harvest = target_date + timedelta(days=maturity_days)
         families = rotation_families(crop.name, crop.family, variety.name)
@@ -332,8 +321,8 @@ def next_crop_suggestions(
             else None
         )
 
-        seasonal_score, seasonal_reason, seasonal_warning = seasonal_assessment(
-            crop.name, crop.category, target_date
+        seasonal_score, seasonal_reason, seasonal_warning = variety_seasonal_assessment(
+            crop, variety, target_date
         )
         if seasonal_score <= -60:
             continue
@@ -350,6 +339,8 @@ def next_crop_suggestions(
         result["reasons"].insert(0, seasonal_reason)
         if seasonal_warning:
             result["warnings"].append(seasonal_warning)
+            if result["rating"] == "recommended":
+                result["rating"], result["rating_label"] = "acceptable", "Primerno s preverbo"
 
         fits_free_window = available_days is None or maturity_days < available_days
         if available_days is not None:
@@ -368,7 +359,7 @@ def next_crop_suggestions(
 
         rotation_safe = not any(
             families & previous_families
-            for previous_families in recent_family_sets[:history_cycles]
+            for previous_families in recent_family_sets
         )
         seeding = seeding_profile(
             crop.name,

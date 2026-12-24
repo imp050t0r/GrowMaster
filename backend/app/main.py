@@ -64,7 +64,11 @@ from app.maturity import (
 from app.planting_advisor import (
     rotation_families,
     score_candidate,
-    seasonal_assessment,
+    NOT_BED_CROP_FAMILIES,
+    best_variety,
+    planting_families_by_year,
+    rotation_years,
+    variety_seasonal_assessment,
 )
 from app.planting_calendar import default_calendar_for_crop
 from app.models import (
@@ -1146,24 +1150,17 @@ def rotation_preview(payload: PlantingCreate, db: Session) -> RotationPreview:
             message=f"Gredica {bed.name} je že zasedena: {active.crop.name} {active.variety.name}.",
         )
 
-    previous = db.scalar(
+    history = list(db.scalars(
         select(Planting)
-        .where(Planting.bed_id == bed.id, Planting.status == "completed")
+        .where(Planting.bed_id == bed.id, Planting.farm_id == DEFAULT_FARM_ID, Planting.status == "completed")
         .options(selectinload(Planting.crop), selectinload(Planting.variety))
         .order_by(Planting.sowing_date.desc(), Planting.id.desc())
-        .limit(1)
-    )
+    ).all())
     candidate_families = rotation_families(crop.name, crop.family, variety.name)
-    previous_families = (
-        rotation_families(
-            previous.crop.name,
-            previous.crop.family,
-            previous.variety.name,
-        )
-        if previous is not None
-        else ({bed.last_crop_family} if bed.last_crop_family else set())
-    )
-    repeated_families = candidate_families & previous_families
+    family_years = planting_families_by_year(history, payload.sowing_date, bed.last_crop_family)
+    repeated_families = candidate_families & set().union(*family_years)
+    _, _, seasonal_warning = variety_seasonal_assessment(crop, variety, payload.sowing_date)
+    season_warnings = [seasonal_warning] if seasonal_warning else []
     if repeated_families:
         family_label = ", ".join(sorted(repeated_families))
         return RotationPreview(
@@ -1171,13 +1168,17 @@ def rotation_preview(payload: PlantingCreate, db: Session) -> RotationPreview:
             requires_override=True,
             code="ROTATION_WARNING",
             message=(
-                f"Na gredici {bed.name} je bila nazadnje družina {family_label}. "
+                f"Na gredici {bed.name} je bila v zadnjih {rotation_years()} letih družina {family_label}. "
                 f"Izbrana zasaditev vključuje isto družino."
             ),
-            warnings=["Priporočena je druga gredica ali daljši presledek v kolobarju."],
+            warnings=["Priporočena je druga gredica ali daljši presledek v kolobarju.", *season_warnings],
         )
 
-    return RotationPreview(allowed=True, message="Gredica je prosta in kolobar je ustrezen.")
+    message = (
+        f"Gredica je prosta in kolobar zadnjih {rotation_years()} let je ustrezen."
+        if family_years else "Gredica je prosta. Zgodovine kolobarja za to gredico še ni."
+    )
+    return RotationPreview(allowed=True, message=message, warnings=season_warnings)
 
 
 @app.post("/api/planting-suggestions")
@@ -1257,16 +1258,9 @@ def planting_suggestions(
         expected_harvest_date = payload.sowing_date + timedelta(days=maturity_days)
         bed_history = history_by_bed.get(bed.id, [])
         recent_history = bed_history[:4]
-        recent_family_sets = [
-            rotation_families(
-                planting.crop.name,
-                planting.crop.family,
-                planting.variety.name,
-            )
-            for planting in recent_history
-        ]
-        if not recent_family_sets and bed.last_crop_family:
-            recent_family_sets = [{bed.last_crop_family}]
+        recent_family_sets = planting_families_by_year(
+            bed_history, payload.sowing_date, bed.last_crop_family
+        )
         candidate_family_set = rotation_families(
             crop.name,
             crop.family,
@@ -1287,10 +1281,8 @@ def planting_suggestions(
             if previous_yields
             else None
         )
-        seasonal_score, seasonal_reason, seasonal_warning = seasonal_assessment(
-            crop.name,
-            crop.category,
-            payload.sowing_date,
+        seasonal_score, seasonal_reason, seasonal_warning = variety_seasonal_assessment(
+            crop, variety, payload.sowing_date
         )
         result = score_candidate(
             candidate_family_set,
@@ -1309,7 +1301,7 @@ def planting_suggestions(
                 result["rating_label"] = "Primerno s preverbo"
         rotation_safe = not any(
             candidate_family_set & previous_families
-            for previous_families in recent_family_sets[:4]
+            for previous_families in recent_family_sets
         )
         return {
             "bed_id": bed.id,
@@ -1356,15 +1348,9 @@ def planting_suggestions(
     for bed in empty_beds[:12]:
         candidates: list[dict] = []
         for crop in all_crops:
-            if not crop.varieties:
+            variety = best_variety(crop, payload.sowing_date, maturity_days_for_date)
+            if variety is None:
                 continue
-            variety = min(
-                crop.varieties,
-                key=lambda item: (
-                    maturity_days_for_date(item, payload.sowing_date),
-                    item.name,
-                ),
-            )
             candidate = candidate_for(bed, crop, variety)
             if candidate["_seasonal_score"] <= -25:
                 continue
@@ -1964,11 +1950,11 @@ def irrigation_valve_planting_suggestions(
                     eligible = False
                     break
                 warnings.extend(preview.warnings)
-            if eligible:
-                seasonal_score, seasonal_reason, seasonal_warning = seasonal_assessment(
-                    crop.name, crop.category, sowing_date
+            if eligible and crop.family not in NOT_BED_CROP_FAMILIES:
+                seasonal_score, seasonal_reason, seasonal_warning = variety_seasonal_assessment(
+                    crop, variety, sowing_date
                 )
-                if seasonal_warning:
+                if seasonal_score <= -60:
                     continue
                 maturity_days = maturity_days_for_date(variety, sowing_date)
                 suggestions.append({
@@ -2207,6 +2193,7 @@ def create_planting(payload: PlantingCreate, db: Session = Depends(get_db)) -> d
         raise HTTPException(status_code=409, detail=preview.model_dump())
     if preview.requires_override and not payload.override_rotation:
         raise HTTPException(status_code=409, detail=preview.model_dump())
+    season_warning = variety_seasonal_assessment(crop, variety, payload.sowing_date)[2]
 
     planting = Planting(
         farm_id=DEFAULT_FARM_ID,
@@ -2231,7 +2218,10 @@ def create_planting(payload: PlantingCreate, db: Session = Depends(get_db)) -> d
 
     return {
         "id": planting.id,
-        "message": f"Setev je dodana na gredico {bed.name}; ustvarjena so tudi tri opravila.",
+        "message": (
+            f"Setev je dodana na gredico {bed.name}; ustvarjena so tudi tri opravila."
+            + (f" Opozorilo: {season_warning}" if season_warning else "")
+        ),
         "bed": bed.name,
         "crop": crop.name,
         "variety": variety.name,
