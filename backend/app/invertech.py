@@ -44,6 +44,18 @@ class Config(Input):
     max_pressure_bar: float = Field(gt=0, le=999.9, multiple_of=0.1)
     stations: dict[Switch, Station] = Field(min_length=1, max_length=100)
 
+    @model_validator(mode="before")
+    @classmethod
+    def disarm_legacy_config(cls, value):
+        """Settings saved before the topology gate load as disabled, never armed.
+
+        They must still load: closing an open manual session needs the entity
+        list to confirm that the pump and valves are idle.
+        """
+        if isinstance(value, dict) and value.get("enabled") and "executor_topology" not in value:
+            return {**value, "enabled": False}
+        return value
+
     @model_validator(mode="after")
     def safe_config(self):
         if self.enabled and self.executor_topology != "garden_local_ha":
