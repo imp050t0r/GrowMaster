@@ -220,6 +220,7 @@ class Bed(Base):
     length_m: Mapped[float] = mapped_column(Float)
     status: Mapped[str] = mapped_column(String(30), default="empty")
     last_crop_family: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    location: Mapped[str | None] = mapped_column(String(20), nullable=True)  # outdoor, protected or unknown
 
     farm: Mapped[Farm] = relationship(back_populates="beds")
     plantings: Mapped[list["Planting"]] = relationship(back_populates="bed")
@@ -233,6 +234,19 @@ class Bed(Base):
     @property
     def area_m2(self) -> float:
         return round(self.width_m * self.length_m, 2)
+
+
+class BedPastCrop(Base):
+    """Remembered crop from before GrowMaster; used only for rotation."""
+    __tablename__ = "bed_past_crops"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    farm_id: Mapped[int] = mapped_column(ForeignKey("farms.id", ondelete="CASCADE"))
+    bed_id: Mapped[int] = mapped_column(ForeignKey("beds.id", ondelete="CASCADE"), index=True)
+    crop_id: Mapped[int] = mapped_column(ForeignKey("crops.id", ondelete="CASCADE"))
+    ended_on: Mapped[date] = mapped_column(Date)
+
+    crop: Mapped[Crop] = relationship()
 
 
 class Planting(Base):

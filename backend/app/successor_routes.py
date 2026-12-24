@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.database import get_db
+from app.past_crops import load_past_crops
 from app.adaptive_recommendations import apply_yield_evidence, yield_evidence
 from app.maturity import maturity_days_for_date
 from app.models import Bed, Crop, CropPlan, Harvest, Planting, Task
@@ -59,7 +60,7 @@ def get_production_proposals(payload: ProductionProposalRequest, db: Session = D
     plantings = db.scalars(select(Planting).where(
         Planting.farm_id == DEFAULT_FARM_ID, Planting.status.in_(["active", "completed"]),
     ).options(selectinload(Planting.crop), selectinload(Planting.variety))).all()
-    return production_proposals(beds, crops, plans, plantings, payload.start, payload.end, payload.max_beds,
+    return production_proposals(beds, crops, plans, [*plantings, *load_past_crops(db)], payload.start, payload.end, payload.max_beds,
                                 irrigation=load_irrigation(db, beds, DEFAULT_FARM_ID))
 
 
@@ -123,7 +124,7 @@ def succession_state(db: Session, *, lock=False):
     beds = list(db.scalars(beds_query).all())
     plans = list(db.scalars(plans_query).all())
     plantings = list(db.scalars(plantings_query).all())
-    return beds, plans, plantings, succession_review(beds, plans, plantings)
+    return beds, plans, plantings, succession_review(beds, plans, [*plantings, *load_past_crops(db)])
 
 
 def checked_succession_state(db: Session, token: str):
@@ -262,7 +263,8 @@ def next_crop_suggestions(
     ).all()}
     learned_yields = yield_evidence(all_completed, bed_areas)
     recent_history = history[:4]
-    recent_family_sets = planting_families_by_year(history, target_date, bed.last_crop_family)
+    recent_family_sets = planting_families_by_year(
+        [*history, *load_past_crops(db, bed.id)], target_date, bed.last_crop_family)
 
     plans = list(
         db.scalars(
@@ -290,7 +292,7 @@ def next_crop_suggestions(
     candidates: list[dict] = []
 
     for crop in crops:
-        variety = best_variety(crop, target_date, maturity_days_for_date)
+        variety = best_variety(crop, target_date, maturity_days_for_date, bed.location)
         if variety is None:
             continue
         maturity_days = maturity_days_for_date(variety, target_date)
@@ -322,7 +324,7 @@ def next_crop_suggestions(
         )
 
         seasonal_score, seasonal_reason, seasonal_warning = variety_seasonal_assessment(
-            crop, variety, target_date
+            crop, variety, target_date, bed.location
         )
         if seasonal_score <= -60:
             continue

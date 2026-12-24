@@ -82,16 +82,25 @@ def _months(value: str | None) -> set[int]:
     return {int(item) for item in (value or "").split(",") if item.strip().isdigit()}
 
 
-def variety_seasonal_assessment(crop, variety, field_date: date) -> tuple[int, str, str | None]:
+def variety_seasonal_assessment(crop, variety, field_date: date, location: str | None = None) -> tuple[int, str, str | None]:
     """Use the cultivar's own planting calendar; fall back to crop-level rules.
 
     field_date is when the crop enters the bed (sowing or transplanting).
+    location is the bed's: outdoor, protected, or None when not recorded.
     """
     outdoor, protected = _months(variety.outdoor_months), _months(variety.protected_months)
     if not outdoor and not protected:
         return seasonal_assessment(crop.name, crop.category, field_date)
+    if location == "protected":
+        if field_date.month in (protected or outdoor):
+            return 15, "Termin ustreza koledarju sorte za tunel.", None
+        if field_date.month in outdoor:
+            return 5, "Termin ustreza koledarju sorte za prosto.", "Koledar sorte v tem mesecu predvideva gojenje na prostem; preveri vročino v tunelu."
+        return -60, "Termin je zunaj koledarja sorte.", "Sorta v tem mesecu tudi v tunelu ni predvidena za setev ali saditev."
     if field_date.month in outdoor:
         return 15, "Termin ustreza koledarju sorte za prosto.", None
+    if field_date.month in protected and location == "outdoor":
+        return -60, "Termin ustreza samo zaščitenemu prostoru.", "Sorta je v tem mesecu primerna samo za tunel, gredica pa je na prostem."
     if field_date.month in protected:
         return 0, "Termin ustreza koledarju sorte samo v zaščitenem prostoru.", (
             "Sorta je v tem mesecu primerna samo za tunel ali rastlinjak."
@@ -99,11 +108,11 @@ def variety_seasonal_assessment(crop, variety, field_date: date) -> tuple[int, s
     return -60, "Termin je zunaj koledarja sorte.", "Sorta v tem mesecu ni predvidena za setev ali saditev."
 
 
-def best_variety(crop, field_date: date, maturity):
+def best_variety(crop, field_date: date, maturity, location: str | None = None):
     """Best in-season cultivar, then the fastest; None when none fits the month."""
     if crop.family in NOT_BED_CROP_FAMILIES:
         return None
-    options = [(-variety_seasonal_assessment(crop, v, field_date)[0], maturity(v, field_date), v.name, v.id, v)
+    options = [(-variety_seasonal_assessment(crop, v, field_date, location)[0], maturity(v, field_date), v.name, v.id, v)
                for v in crop.varieties]
     options = [item for item in options if item[0] < 60]
     return min(options, key=lambda item: item[:4])[4] if options else None

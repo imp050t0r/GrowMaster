@@ -13,6 +13,7 @@ const dayEmpty={day:localDay(),stage:"mid",initial_depletion_mm:"",eto_mm:"",eff
 const statusNames={missing_data:"Manjkajo podatki",review:"Potreben pregled",irrigate:"Predlagano zalivanje",hold:"Brez predlaganega zalivanja"};
 
 export function IrrigationPlanner({crops,beds}) {
+  const [kcMessage,setKcMessage]=useState("");
   const [profiles,setProfiles]=useState({crops:[],beds:[]}),[cropId,setCropId]=useState(""),[bedId,setBedId]=useState("");
   const [sensorGroups,setSensorGroups]=useState(Array.from({length:16},(_,i)=>({group_number:i+1,name:`WH51 ${i+1}`,entity_id:""})));
   const [cp,setCp]=useState(cropEmpty),[bp,setBp]=useState(bedEmpty),[day,setDay]=useState(dayEmpty);
@@ -70,6 +71,11 @@ export function IrrigationPlanner({crops,beds}) {
     const n=++siGeneration.current;setSiBusy(true);setSiPreview(null);setSiConfirmed(false);setError("");
     try {const r=await apiRequest(`/api/irrigation/smart-irrigation?day=${day.day}`);if(n===siGeneration.current)setSiPreview(r);}
     catch(e){if(n===siGeneration.current)setError(e.message);}finally{if(n===siGeneration.current)setSiBusy(false);}
+  }
+  async function addRecommendedKc() {
+    setBusy(true);setError("");setKcMessage("");
+    try {const r=await apiRequest("/api/irrigation/crops/recommended",{method:"POST"});setProfiles(await apiRequest("/api/irrigation/profiles"));setKcMessage(r.message);}
+    catch(e){setError(e.message);}finally{setBusy(false);}
   }
   async function saveAutomaticIrrigationSettings(enabled=autoConfig.enabled) {
     setHaBusy(true);setError("");setMessage("");
@@ -210,7 +216,9 @@ export function IrrigationPlanner({crops,beds}) {
         {field(cp,setCp,"root_depth_m","Učinkovita globina korenin (m)",0.001,3)}{field(cp,setCp,"depletion_fraction","Dovoljeni delež izsušitve",0.001,0.999)}
         <label>Vir profila kulture<input required maxLength={500} value={cp.source} onChange={e=>setCp({...cp,source:e.target.value})}/></label>
         <button className="secondary-button" disabled={!cropId||busy}>SHRANI PROFIL KULTURE</button>
-      </form></details>
+      </form>
+      <p>Priročnik FAO-56 vsebuje standardne koeficiente. Gumb doda samo manjkajoče profile; tvojih vnosov ne spremeni. Pri kulturah, ki jih priročnik ne navaja, je uporabljena podobna kultura in to piše v viru.</p>
+      <button type="button" className="secondary-button" disabled={busy} onClick={addRecommendedKc}>DODAJ MANJKAJOČE Kc PO FAO-56</button>{kcMessage&&<p role="status">{kcMessage}</p>}</details>
     <details><summary>Profil grede — tla, pretok in WH51</summary>
       <p>Poljska kapaciteta in točka venenja sta volumenska deleža vode v tleh, ne odstotka WH51. Pretok pomeni skupni pretok vseh kapljičnih cevi na izbrani gredici.</p>
       <form className="planning-form" onSubmit={e=>{e.preventDefault();saveProfile("beds");}}>

@@ -271,6 +271,7 @@ def parse_backup(content: bytes) -> ParsedBackup:
     optional_tables = {"irrigation_crop_profiles", "irrigation_bed_profiles", "irrigation_daily_reports", "irrigation_water_ledger", "irrigation_sensor_groups"}
     optional_tables.add("irrigation_station_mappings")
     optional_tables.add("irrigation_smart_mappings")
+    optional_tables.add("bed_past_crops")
     optional_tables.update({"fertilization_soil_tests", "fertilization_plans", "fertilization_applications"})
     if set(tables_payload) - set(known_tables) or set(known_tables) - set(tables_payload) - optional_tables:
         raise BackupValidationError(
@@ -309,6 +310,8 @@ def parse_backup(content: bytes) -> ParsedBackup:
                     and row_columns <= expected_columns
                     and seasonal_columns_valid
                 )
+            if table_name == "beds":
+                valid_columns = expected_columns - {"location"} <= row_columns <= expected_columns
             if table_name in {"plantings", "crop_plans"}:
                 valid_columns = (expected_columns - set(DTM_COLUMNS) - {"expected_bed_release_date"} <= row_columns
                                  and row_columns <= expected_columns)
@@ -319,6 +322,8 @@ def parse_backup(content: bytes) -> ParsedBackup:
             decoded_row = {
                 key: decode_value(value) for key, value in encoded_row.items()
             }
+            if table_name == "beds":
+                decoded_row.setdefault("location", None)
             if table_name in {"plantings", "crop_plans"}:
                 for name in (*DTM_COLUMNS, "expected_bed_release_date"):
                     decoded_row.setdefault(name, None)

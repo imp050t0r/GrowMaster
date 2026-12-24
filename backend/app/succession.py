@@ -133,7 +133,7 @@ def review(beds, plans, plantings, *, today=None):
             if delta and plan.sowing_date <= today:
                 warnings.append("Setev je danes ali v preteklosti; samodejni premik ni na voljo. Preveri dejansko stanje sadik.")
             if delta:
-                _, reason, warning = variety_seasonal_assessment(plan.crop, plan.variety, candidate)
+                _, reason, warning = variety_seasonal_assessment(plan.crop, plan.variety, candidate, plan.bed.location)
                 warnings.append(warning or reason)
             if basis == "needs_release_date":
                 warnings.append("Sorta omogoča večkratno pobiranje. Za naslednjo sukcesijo vpiši zadnji dan zasedenosti grede.")

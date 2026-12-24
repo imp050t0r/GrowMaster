@@ -71,6 +71,7 @@ from app.planting_advisor import (
     variety_seasonal_assessment,
 )
 from app.planting_calendar import default_calendar_for_crop
+from app.past_crops import load_past_crops, serialize_past_crops
 from app.models import (
     Bed,
     IrrigationValveBed,
@@ -122,6 +123,7 @@ from app.schemas import (
     AuthSetup,
     BedCreate,
     BedGerkUpdate,
+    BedLocationUpdate,
     BedSizeUpdate,
     CostCreate,
     CropCreate,
@@ -986,6 +988,7 @@ def list_beds(db: Session = Depends(get_db)) -> list[dict]:
                 "area_m2": bed.area_m2,
                 "status": bed.status,
                 "last_crop_family": bed.last_crop_family,
+                "location": bed.location,
                 "has_open_tasks": open_task is not None,
                 "current_planting": None if current is None else serialize_planting(current),
             }
@@ -1006,6 +1009,7 @@ def create_bed(payload: BedCreate, db: Session = Depends(get_db)) -> dict:
         farm_id=DEFAULT_FARM_ID,
         name=normalized_name,
         gerk_pid=payload.gerk_pid.strip() or None if payload.gerk_pid else None,
+        location=payload.location,
         width_m=payload.width_m,
         length_m=payload.length_m,
         status="empty",
@@ -1044,6 +1048,16 @@ def update_bed_size(
         "status": bed.status,
         "message": f"Velikost gredice {bed.name} je posodobljena.",
     }
+
+
+@app.put("/api/beds/{bed_id}/location")
+def update_bed_location(bed_id: int, payload: BedLocationUpdate, db: Session = Depends(get_db)) -> dict:
+    bed = db.get(Bed, bed_id)
+    if bed is None or bed.farm_id != DEFAULT_FARM_ID:
+        raise HTTPException(status_code=404, detail="Gredica ne obstaja.")
+    bed.location = payload.location
+    db.commit()
+    return {"id": bed.id, "location": bed.location, "message": f"Lokacija gredice {bed.name} je shranjena."}
 
 
 @app.put("/api/beds/{bed_id}/gerk")
@@ -1120,6 +1134,8 @@ def bed_detail(bed_id: int, db: Session = Depends(get_db)) -> dict:
         "area_m2": bed.area_m2,
         "status": bed.status,
         "last_crop_family": bed.last_crop_family,
+        "location": bed.location,
+        "past_crops": serialize_past_crops(db, bed.id),
         "current_planting": serialize_planting(current) if current else None,
         "history": [serialize_planting(planting) for planting in plantings],
         "tasks": [serialize_task(task) for task in tasks],
@@ -1157,9 +1173,10 @@ def rotation_preview(payload: PlantingCreate, db: Session) -> RotationPreview:
         .order_by(Planting.sowing_date.desc(), Planting.id.desc())
     ).all())
     candidate_families = rotation_families(crop.name, crop.family, variety.name)
-    family_years = planting_families_by_year(history, payload.sowing_date, bed.last_crop_family)
+    family_years = planting_families_by_year(
+        [*history, *load_past_crops(db, bed.id)], payload.sowing_date, bed.last_crop_family)
     repeated_families = candidate_families & set().union(*family_years)
-    _, _, seasonal_warning = variety_seasonal_assessment(crop, variety, payload.sowing_date)
+    _, _, seasonal_warning = variety_seasonal_assessment(crop, variety, payload.sowing_date, bed.location)
     season_warnings = [seasonal_warning] if seasonal_warning else []
     if repeated_families:
         family_label = ", ".join(sorted(repeated_families))
@@ -1233,6 +1250,9 @@ def planting_suggestions(
     history_by_bed: dict[int, list[Planting]] = {}
     for planting in history_rows:
         history_by_bed.setdefault(planting.bed_id, []).append(planting)
+    past_by_bed: dict[int, list] = {}
+    for past in load_past_crops(db):
+        past_by_bed.setdefault(past.bed_id, []).append(past)
     learned_yields = yield_evidence(history_rows, {bed.id: bed.area_m2 for bed in beds})
 
     planned_rows = list(
@@ -1259,7 +1279,7 @@ def planting_suggestions(
         bed_history = history_by_bed.get(bed.id, [])
         recent_history = bed_history[:4]
         recent_family_sets = planting_families_by_year(
-            bed_history, payload.sowing_date, bed.last_crop_family
+            [*bed_history, *past_by_bed.get(bed.id, [])], payload.sowing_date, bed.last_crop_family
         )
         candidate_family_set = rotation_families(
             crop.name,
@@ -1282,7 +1302,7 @@ def planting_suggestions(
             else None
         )
         seasonal_score, seasonal_reason, seasonal_warning = variety_seasonal_assessment(
-            crop, variety, payload.sowing_date
+            crop, variety, payload.sowing_date, bed.location
         )
         result = score_candidate(
             candidate_family_set,
@@ -1348,7 +1368,7 @@ def planting_suggestions(
     for bed in empty_beds[:12]:
         candidates: list[dict] = []
         for crop in all_crops:
-            variety = best_variety(crop, payload.sowing_date, maturity_days_for_date)
+            variety = best_variety(crop, payload.sowing_date, maturity_days_for_date, bed.location)
             if variety is None:
                 continue
             candidate = candidate_for(bed, crop, variety)
@@ -1951,8 +1971,10 @@ def irrigation_valve_planting_suggestions(
                     break
                 warnings.extend(preview.warnings)
             if eligible and crop.family not in NOT_BED_CROP_FAMILIES:
-                seasonal_score, seasonal_reason, seasonal_warning = variety_seasonal_assessment(
-                    crop, variety, sowing_date
+                # The least favourable member bed decides for the whole valve.
+                seasonal_score, seasonal_reason, seasonal_warning = min(
+                    (variety_seasonal_assessment(crop, variety, sowing_date, bed.location) for bed in beds),
+                    key=lambda item: item[0],
                 )
                 if seasonal_score <= -60:
                     continue
@@ -2193,7 +2215,7 @@ def create_planting(payload: PlantingCreate, db: Session = Depends(get_db)) -> d
         raise HTTPException(status_code=409, detail=preview.model_dump())
     if preview.requires_override and not payload.override_rotation:
         raise HTTPException(status_code=409, detail=preview.model_dump())
-    season_warning = variety_seasonal_assessment(crop, variety, payload.sowing_date)[2]
+    season_warning = variety_seasonal_assessment(crop, variety, payload.sowing_date, bed.location)[2]
 
     planting = Planting(
         farm_id=DEFAULT_FARM_ID,
