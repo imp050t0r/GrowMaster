@@ -1,6 +1,6 @@
 import pytest
 
-from app.irrigation_sequence import SequenceEvent, ValveRun, preview_sequence, simulate_sequence_fault
+from app.irrigation_sequence import SequenceEvent, ValveRun, preview_sequence, simulate_sequence_fault, audit_sequence
 
 
 def test_empty_plan_never_starts_pump():
@@ -264,3 +264,57 @@ def test_connection_loss_cannot_be_delayed_by_open_timeout():
     with pytest.raises(ValueError, match="only to an unconfirmed opening"):
         simulate_sequence_fault(FAULT_RUNS, fault_kind="connection_lost",
             fault_at_seconds=15, valve_open_timeout_seconds=5)
+
+
+
+def test_audit_accepts_single_and_multi_valve_ideal_sequences():
+    for runs in [
+        [ValveRun(1, "opensprinkler-1", 0, 60)],
+        [ValveRun(1, "opensprinkler-1", 0, 10), ValveRun(2, "opensprinkler-2", 1, 25)],
+    ]:
+        events = preview_sequence(runs)
+        report = audit_sequence(events)
+        assert report["passed"] and report["violations"] == []
+        assert report["simulation_only"] and not report["hardware_verified"]
+        assert report["events_checked"] == len(events)
+
+
+@pytest.mark.parametrize("index,mutated", [
+    (1, SequenceEvent(3, "pump_on")),
+    (2, SequenceEvent(15, "valve_close", "opensprinkler-1", 0)),
+    (3, SequenceEvent(18, "valve_close", "opensprinkler-1", 0)),
+    (4, SequenceEvent(14, "pump_off")),
+    (5, SequenceEvent(42, "valve_close", "opensprinkler-2", 1)),
+])
+def test_audit_rejects_unsafe_sequence_mutations(index, mutated):
+    events = list(preview_sequence([
+        ValveRun(1, "opensprinkler-1", 0, 10),
+        ValveRun(2, "opensprinkler-2", 1, 20),
+    ]))
+    events[index] = mutated
+    report = audit_sequence(events)
+    assert not report["passed"]
+    assert report["violations"]
+    assert report["simulation_only"] and report["hardware_verified"] is False
+
+
+def test_audit_rejects_pump_on_with_no_open_valve():
+    report = audit_sequence([
+        SequenceEvent(0, "pump_on"),
+        SequenceEvent(10, "pump_off"),
+    ])
+    assert not report["passed"]
+    assert any("brez odprtega ventila" in message for message in report["violations"])
+
+
+def test_empty_sequence_audit_is_no_operation_not_hardware_authorization():
+    assert audit_sequence([]) == {
+        "simulation_only": True, "hardware_verified": False,
+        "passed": True, "violations": [], "events_checked": 0,
+    }
+
+
+def test_full_capacity_audit_passes_without_any_pump_valve_gap():
+    runs = [ValveRun(1 + i, "opensprinkler-1" if i < 72 else "opensprinkler-2",
+                     i % 72, 1) for i in range(144)]
+    assert audit_sequence(preview_sequence(runs))["passed"]

@@ -167,3 +167,80 @@ def simulate_sequence_fault(
     return FaultSimulation(tuple(history), fault_kind, abort_at, uncertain,
                            confirmed_at, tuple(sorted(possible_open)), status,
                            local_stop_available=local_stop_available)
+
+
+
+def audit_sequence(events: Iterable[SequenceEvent]) -> dict:
+    """Audit the *idealized* sequence's pump/valve timing invariants offline.
+
+    This validates event ordering, not physical acknowledgement, pressure,
+    motor stop or actual flow. Never use as authorization to run hardware.
+    """
+    events = tuple(events)
+    if not events:
+        return {"simulation_only": True, "hardware_verified": False,
+                "passed": True, "violations": [], "events_checked": 0}
+    opened_at = {}
+    pump_on = False
+    pump_started = False
+    pump_stopped = False
+    pump_off_at = None
+    violations = []
+    previous_time = -1
+
+    def fault(index, reason):
+        violations.append(f"Dogodek {index + 1}: {reason}")
+
+    for index, event in enumerate(events):
+        if type(event.at_seconds) is not int or event.at_seconds < previous_time:
+            fault(index, "časovni žigi niso naraščajoči ali veljavni")
+            continue
+        previous_time = event.at_seconds
+        valve = (event.controller_id, event.station_number)
+        if event.action == "valve_open":
+            if event.controller_id is None or event.station_number is None:
+                fault(index, "ventil nima naslova")
+            elif valve in opened_at:
+                fault(index, "ventil je že odprt")
+            elif pump_stopped:
+                fault(index, "po ustavitvi črpalke se odpre nov ventil")
+            else:
+                opened_at[valve] = event.at_seconds
+        elif event.action == "pump_on":
+            if pump_on or pump_started or pump_stopped:
+                fault(index, "večkratni ali prepozni zagon črpalke")
+            if not opened_at:
+                fault(index, "črpalka se zažene brez odprtega ventila")
+            if opened_at and min(event.at_seconds - t for t in opened_at.values()) < DELAY_SECONDS:
+                fault(index, "med odprtjem prvega ventila in zagonom je manj kot 5 s")
+            pump_on = True
+            pump_started = True
+        elif event.action == "valve_close":
+            if valve not in opened_at:
+                fault(index, "zapiranje ventila, ki ni odprt")
+                continue
+            if pump_on:
+                others = [t for key, t in opened_at.items() if key != valve]
+                if not others:
+                    fault(index, "zadnji ventil se zapre, ko črpalka še teče")
+                elif any(event.at_seconds - t < DELAY_SECONDS for t in others):
+                    fault(index, "prekrivanje ventilov je krajše od 5 s")
+            elif pump_stopped and pump_off_at is not None and event.at_seconds - pump_off_at < DELAY_SECONDS:
+                fault(index, "ventil se zapre manj kot 5 s po izklopu črpalke")
+            opened_at.pop(valve)
+        elif event.action == "pump_off":
+            if not pump_on or pump_stopped:
+                fault(index, "izklop črpalke brez veljavnega zagona")
+            if not opened_at:
+                fault(index, "ob izklopu črpalke ni odprtega ventila")
+            pump_on = False
+            pump_stopped = True
+            pump_off_at = event.at_seconds
+        else:
+            fault(index, "neznano dejanje")
+    if not pump_started or not pump_stopped or pump_on:
+        violations.append("Zaporedje nima natanko enega popolnega cikla črpalke.")
+    if opened_at:
+        violations.append("Ob koncu zaporedja ostanejo simulirani odprti ventili.")
+    return {"simulation_only": True, "hardware_verified": False,
+            "passed": not violations, "violations": violations, "events_checked": len(events)}

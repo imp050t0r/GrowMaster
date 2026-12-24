@@ -427,3 +427,30 @@ station availability; it does not implement a relay transport, configure Home
 Assistant or OpenSprinkler master settings, or activate hardware. The VFD model,
 run-input requirements and compatible relay must be confirmed before implementing
 the hardware adapter. The relay must not be assumed suitable for motor power.
+
+
+## Offline timeline audit (2026-12-11)
+
+`audit_sequence(events)` checks the idealized `preview_sequence` events:
+the first valve must be open for **at least 5 seconds** before pump-on;
+a successor valve must already have been open for **at least 5 seconds**
+before the previous valve closes while the pump is on; the last valve
+must never close while the pump is on; and closure after pump-off must
+wait at least **5 seconds**. The audit also rejects decreasing event
+times, double/invalid pump cycles, repeated valve opens and unclosed
+final valves. Empty sequences are a safe no-op.
+
+The existing `POST /api/irrigation/sequence-preview` response now
+includes `safety_audit: {passed, violations, events_checked,
+simulation_only: true, hardware_verified: false}`. The user interface
+labels the result as a *software timing check*, never a physical pump,
+flow or valve-state confirmation. Tests mutate valid timelines to check
+the validator rejects early pump starts, closed last valves, reduced
+handoff overlap, out-of-order events and premature final closure.
+
+**Important:** this audit validates only one idealized start/stop pump
+cycle with *commanded* events. It does not evaluate frequency-inverter
+ramp-down, actual feedback or actuator response, and it does not
+replace the existing fault simulator or the independent physical
+garden-side interlock. Never connect this audit directly to the live
+automation decision loop as a safety authorization.

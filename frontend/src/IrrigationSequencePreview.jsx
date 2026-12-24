@@ -66,6 +66,10 @@ export function IrrigationSequencePreview({zones}) {
     {error&&<p role="alert">{error}</p>}
     {result&&<div role="status">
       <p><strong>Samo simulacija. Skupni čas: {result.total_seconds} s.</strong> Čas vključuje zamike in prekrivanje.</p>
+      {result.safety_audit && <p><strong>Programsko preverjanje časovnice: {result.safety_audit.passed ? "skladna" : "odkrite napake"}.</strong>
+        {" "}Preverjenih dogodkov: {result.safety_audit.events_checked}. Ne potrjuje dejanskega odprtja ventilov ali ustavitve črpalke.
+        {result.safety_audit.violations.length > 0 && <span> {result.safety_audit.violations.join("; ")}</span>}
+      </p>}
       <ol>
         {result.events.map((event,index)=>{
           const run=result.runs.find(run=>run.controller_id===event.controller_id&&run.station_number===event.station_number);

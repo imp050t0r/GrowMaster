@@ -115,3 +115,16 @@ def test_local_package_enforces_manual_pressure(config,pressure,accepted):
     steps=ha_package(config)["script"]["growmaster_invertech_run"]["sequence"]
     assert env.from_string(steps[1]["value_template"]).render(limits=steps[0]["variables"]["limits"],
         station="switch.bed_1",run_seconds=120,pressure_raw=pressure,expires_at=now.timestamp()+10) is accepted
+
+
+def test_manual_remote_home_ha_is_rejected_without_network_or_state_change(harness):
+    client, calls, _ = harness
+    state = routes._read_automatic_state()
+    state["invertech"]["executor_topology"] = "unverified"
+    routes._write_automatic_state(state)
+    response = start(client)
+    assert response.status_code == 409
+    assert "lokalna" in response.json()["detail"]
+    assert not calls
+    assert routes._read_automatic_state()["enabled"] is True
+    assert not routes._read_automatic_state().get("manual", {}).get("active")
