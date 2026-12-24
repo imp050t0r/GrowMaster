@@ -15,6 +15,7 @@ import { HarvestForecast } from "./HarvestForecast";
 import { WorkloadForecast } from "./WorkloadForecast";
 import { DtmLearning } from "./DtmLearning";
 import { SuccessionReview } from "./SuccessionReview";
+import { BedHistory, PastCrops } from "./BedHistory";
 import {
   apiFetch,
   apiRequest,
@@ -1291,6 +1292,7 @@ function App() {
 
       {view === "beds" && (
         <BedsView
+          crops={crops}
           beds={beds}
           bedForm={bedForm}
           setBedForm={setBedForm}
@@ -1488,7 +1490,7 @@ function DashboardView({ dashboard, beds, setView, taskReview, selectedReviewKey
   );
 }
 
-function BedsView({ beds, bedForm, setBedForm, createBed, openBed, selectedBed, setSelectedBed, bedSizeForm, setBedSizeForm, updateBedSize, finishPlanting, refreshBeds }) {
+function BedsView({ crops, beds, bedForm, setBedForm, createBed, openBed, selectedBed, setSelectedBed, bedSizeForm, setBedSizeForm, updateBedSize, finishPlanting, refreshBeds }) {
   const previewArea = Number(bedSizeForm.width_m) * Number(bedSizeForm.length_m);
   return (
     <>
@@ -1525,6 +1527,8 @@ function BedsView({ beds, bedForm, setBedForm, createBed, openBed, selectedBed, 
         </div>
       </section>
 
+      <BedHistory beds={beds} crops={crops} onChanged={async () => { await refreshBeds(); if (selectedBed) await openBed(selectedBed.id); }} />
+
       {selectedBed && (
         <section className="panel bed-detail">
           <div className="section-heading"><div><p className="eyebrow">Podrobnosti gredice</p><h2>{selectedBed.name} · {selectedBed.area_m2} m²</h2></div><button className="icon-button" onClick={() => setSelectedBed(null)}>✕</button></div>
@@ -1542,7 +1546,7 @@ function BedsView({ beds, bedForm, setBedForm, createBed, openBed, selectedBed, 
             <div className="current-cycle"><div><span>Trenutno raste</span><strong>{selectedBed.current_planting.crop} {selectedBed.current_planting.variety}</strong><small>{selectedBed.current_planting.sowing_date} → {selectedBed.current_planting.expected_harvest_date}</small></div><button className="secondary-button" onClick={() => finishPlanting(selectedBed.current_planting.id)}>ZAKLJUČI CIKEL</button></div>
           ) : <div className="empty-state-box">Gredica je prazna in pripravljena za setev.</div>}
           <div className="detail-columns">
-            <div><h3>Zgodovina</h3>{selectedBed.history.length ? selectedBed.history.map((item) => <div className="history-row" key={item.id}><strong>{item.crop} {item.variety}</strong><span>{item.sowing_date} · {item.status === "active" ? "aktivno" : `zaključeno ${item.completed_on || "(datum ni evidentiran)"}`}</span></div>) : <p className="muted">Zgodovine še ni.</p>}</div>
+            <div><h3>Zgodovina</h3>{selectedBed.history.length ? selectedBed.history.map((item) => <div className="history-row" key={item.id}><strong>{item.crop} {item.variety}</strong><span>{item.sowing_date} · {item.status === "active" ? "aktivno" : `zaključeno ${item.completed_on || "(datum ni evidentiran)"}`}</span></div>) : !selectedBed.past_crops?.length && <p className="muted">Zgodovine še ni.</p>}<PastCrops entries={selectedBed.past_crops} onChanged={() => openBed(selectedBed.id)} /></div>
             <div><h3>Opravila gredice</h3>{selectedBed.tasks.length ? selectedBed.tasks.map((task) => <TaskSummary key={task.id} task={task} />) : <p className="muted">Ni vezanih opravil.</p>}</div>
           </div>
         </section>

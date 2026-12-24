@@ -273,6 +273,14 @@ def add_irrigation_smart_mappings(connection: Connection) -> None:
     Base.metadata.tables["irrigation_smart_mappings"].create(connection, checkfirst=True)
 
 
+
+def add_bed_location_and_past_crops(connection: Connection) -> None:
+    """Optional growing location and remembered crops; existing rows stay untouched."""
+    if "location" not in {column["name"] for column in inspect(connection).get_columns("beds")}:
+        connection.execute(text("ALTER TABLE beds ADD COLUMN location VARCHAR(20)"))
+    app.models.BedPastCrop.__table__.create(bind=connection, checkfirst=True)
+
+
 MIGRATIONS = (
     Migration("0001_current_schema", create_current_schema),
     Migration("0002_authentication", create_authentication_schema),
@@ -296,6 +304,7 @@ MIGRATIONS = (
     Migration("0020_fertilization", add_fertilization_schema),
     Migration("0021_irrigation_station_mappings", add_irrigation_station_mappings),
     Migration("0022_irrigation_smart_mappings", add_irrigation_smart_mappings),
+    Migration("0023_bed_location_past_crops", add_bed_location_and_past_crops),
 )
 
 

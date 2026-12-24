@@ -841,3 +841,7 @@ label.review-suggestion:has(input:checked) { border-color: #75ad8d; box-shadow: 
   .main-nav { position: fixed; left: 12px; top: 18px; width: 158px; margin: 0; grid-template-columns: 1fr; }
   .main-nav button { justify-content: flex-start; }
 }
+
+.bed-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 14px 0 0; padding: 12px; border: 1px solid #dbe6df; border-radius: 11px; }
+.bed-picker label { display: inline-flex; align-items: center; gap: 6px; }
+.bed-picker input[type="checkbox"] { width: auto; min-height: auto; accent-color: #237a52; }

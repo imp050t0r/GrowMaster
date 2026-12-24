@@ -790,6 +790,28 @@ def save_profile(db, model, key, identifier, payload):
     return {key: identifier, **payload.model_dump()}
 
 
+@router.post("/crops/recommended")
+def add_recommended_crop_profiles(db: Session = Depends(get_db)):
+    """Fill only missing crop profiles; a profile entered by the user always stays."""
+    from app.fao56_kc import recommended_profile
+    existing = set(db.scalars(select(IrrigationCropProfile.crop_id).where(IrrigationCropProfile.farm_id == FARM_ID)))
+    added, unavailable = [], []
+    for crop in db.scalars(select(Crop).order_by(Crop.name)):
+        if crop.id in existing:
+            continue
+        values = recommended_profile(crop.name)
+        if values is None:
+            unavailable.append(crop.name)
+            continue
+        db.add(IrrigationCropProfile(farm_id=FARM_ID, crop_id=crop.id,
+                                     parameters=CropProfile.model_validate(values).model_dump_json()))
+        added.append(crop.name)
+    db.commit()
+    return {"added": len(added), "kept": len(existing), "without_recommendation": unavailable,
+            "message": f"Dodanih je {len(added)} izhodiščnih profilov FAO-56. Tvojih {len(existing)} profilov je ostalo nespremenjenih."
+                       + (f" Brez priporočila: {', '.join(unavailable)}." if unavailable else "")}
+
+
 @router.put("/crops/{crop_id}")
 def save_crop(crop_id: int, payload: CropProfile, db: Session = Depends(get_db)):
     entity(db, Crop, crop_id)

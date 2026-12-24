@@ -50,7 +50,7 @@ def _candidate(bed, crop, variety, plans, history, start, end, today):
                  for p in ordered if candidate_end < field_start(p) <= candidate_end + timedelta(days=366 * rotation_years())]
     if any(families & previous for previous in recent + following):
         return None
-    seasonal_score, seasonal_reason, warning = variety_seasonal_assessment(crop, variety, field_date)
+    seasonal_score, seasonal_reason, warning = variety_seasonal_assessment(crop, variety, field_date, bed.location)
     if seasonal_score <= -60:
         return None
     result = score_candidate(families, recent, prediction["dynamic_dtm_days"], seasonal_score, False, None)

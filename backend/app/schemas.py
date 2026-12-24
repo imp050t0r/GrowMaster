@@ -73,7 +73,11 @@ class VarietyCreate(BaseModel):
     composition: str | None = Field(default=None, max_length=1000)
 
 
+BedLocation = Literal["outdoor", "protected"]
+
+
 class BedCreate(BaseModel):
+    location: BedLocation | None = None
     name: str = Field(min_length=1, max_length=40)
     gerk_pid: str | None = Field(default=None, max_length=30)
     width_m: float = Field(gt=0, le=100)
@@ -83,6 +87,10 @@ class BedCreate(BaseModel):
 class BedSizeUpdate(BaseModel):
     width_m: float = Field(gt=0, le=100)
     length_m: float = Field(gt=0, le=1000)
+
+
+class BedLocationUpdate(BaseModel):
+    location: BedLocation | None = None
 
 
 class BedGerkUpdate(BaseModel):
