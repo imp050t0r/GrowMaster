@@ -611,7 +611,7 @@ label.review-suggestion:has(input:checked) { border-color: #75ad8d; box-shadow: 
 .calendar-list article > div { display: grid; gap: 2px; }
 .calendar-list article > div span { color: #6a7e75; font-size: 0.8rem; }
 .event-type, .plan-state { padding: 5px 8px; color: #53685e; background: #e6ece8; border-radius: 999px; font-size: 0.68rem; font-weight: 900; text-transform: uppercase; }
-.event-type.sowing { color: #725316; background: #fff0c9; }
+.event-type.sowing, .event-type.next_sowing { color: #725316; background: #fff0c9; }
 .event-type.transplant { color: #2f5e86; background: #e2eef8; }
 .event-type.planned_harvest { color: #17603f; background: #dff3e7; }
 .event-type.delivery { color: #713e76; background: #f2e3f3; }

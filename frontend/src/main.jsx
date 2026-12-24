@@ -184,12 +184,12 @@ function App() {
     unit: "",
     notes: "",
   });
-  const [harvestForm, setHarvestForm] = useState({ planting_id: "", harvest_date: today, quantity_kg: "", quality: "A", notes: "" });
+  const [harvestForm, setHarvestForm] = useState({ planting_id: "", harvest_date: today, quantity_kg: "", quality: "A", notes: "", finish_planting: false });
   const [costForm, setCostForm] = useState({ bed_id: "", planting_id: "", cost_date: today, category: "labor", amount_eur: "", description: "" });
   const [saleForm, setSaleForm] = useState({ harvest_id: "", sale_date: today, quantity_kg: "", price_per_kg_eur: "", customer: "" });
   const [customerForm, setCustomerForm] = useState({ name: "", email: "", phone: "", address: "", customer_type: "consumer", tax_number: "" });
   const [orderForm, setOrderForm] = useState({ customer_id: "", harvest_id: "", order_date: today, delivery_date: today, quantity_kg: "", price_per_kg_eur: "", notes: "" });
-  const [planForm, setPlanForm] = useState({ bed_id: "", crop_id: "", variety_id: "", sowing_date: today, transplant_date: "", expected_yield_kg: "", succession_count: "1", succession_interval_days: "14", notes: "" });
+  const [planForm, setPlanForm] = useState({ bed_id: "", crop_id: "", variety_id: "", sowing_date: today, transplant_date: "", expected_yield_kg: "", succession_count: "1", succession_interval_days: "14", resow_after_harvest: false, notes: "" });
   const [quickSaleForm, setQuickSaleForm] = useState({ customer_id: "", harvest_id: "", sale_date: today, payment_method: "cash", quantity_kg: "", price_per_kg_eur: "" });
   const [quickSaleCart, setQuickSaleCart] = useState([]);
   const [priceForm, setPriceForm] = useState({ crop_id: "", quality: "A", price_per_kg_eur: "" });
@@ -287,7 +287,11 @@ function App() {
     setInvoices(invoiceData);
     setInvoiceProfile(invoiceProfileData);
     setFarmProfile(farmProfileData);
-    setHarvestForm((current) => ({ ...current, planting_id: current.planting_id || plantingData[0]?.id || "" }));
+    setHarvestForm((current) => {
+      if (plantingData.some((item) => String(item.id) === String(current.planting_id))) return current;
+      const next = plantingData[0];
+      return { ...current, planting_id: next?.id || "", finish_planting: Boolean(next?.resow_after_cut) };
+    });
     setCostForm((current) => ({ ...current, bed_id: current.bed_id || bedData[0]?.id || "" }));
     setSaleForm((current) => ({ ...current, harvest_id: current.harvest_id || harvestData.find((item) => item.available_kg > 0)?.id || "" }));
     setOrderForm((current) => ({
@@ -757,14 +761,33 @@ function App() {
     }
   }
 
+  async function prepareResowing(planting, harvestDate, message) {
+    const bed = beds.find((item) => item.name === planting.bed);
+    const crop = crops.find((item) => item.name === planting.crop);
+    const variety = crop?.varieties.find((item) => item.name === planting.variety);
+    const plan = (await apiRequest("/api/plans")).filter((item) => item.status === "planned" && item.bed_id === bed?.id)
+      .sort((a, b) => a.sowing_date.localeCompare(b.sowing_date))[0];
+    if (plan) {
+      setNotice(`${message} Naslednja v načrtu je ${plan.crop} ${plan.variety}, setev ${plan.sowing_date}. Ko jo poseješ, jo aktiviraj.`);
+      setView("planning");
+      return;
+    }
+    if (bed && variety) setPlantingForm((current) => ({ ...current, bed_id: bed.id, crop_id: crop.id, variety_id: variety.id, sowing_date: harvestDate }));
+    setRotationWarning(null);
+    setNotice(`${message} Pripravljena je ponovna setev: ${planting.crop} ${planting.variety}. Kulturo in datum lahko spremeniš.`);
+    setView("planting");
+  }
+
   async function submitEconomics(event, path, payload, reset) {
     event.preventDefault();
     clearMessages();
     try {
       const data = await apiRequest(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      setNotice(data.message);
       reset();
+      const freed = data.bed_freed ? plantings.find((item) => item.id === payload.planting_id) : null;
       await loadData();
+      if (freed) await prepareResowing(freed, payload.harvest_date, data.message);
+      else setNotice(data.message);
     } catch (requestError) { setError(requestError.message); }
   }
 
@@ -1519,7 +1542,7 @@ function BedsView({ crops, beds, bedForm, setBedForm, createBed, openBed, select
               <div className="bed-card-top"><h3>{bed.name}</h3><span className={`bed-status ${bed.status}`}>{bed.status === "empty" ? "Prazna" : "Raste"}</span></div>
               <p>{bed.width_m} × {bed.length_m} m · <strong>{bed.area_m2} m²</strong></p>
               {bed.current_planting ? (
-                <div className="crop-block"><strong>{bed.current_planting.crop} {bed.current_planting.variety}</strong><span>Setev: {bed.current_planting.sowing_date}</span><span>Žetev: {bed.current_planting.expected_harvest_date}</span></div>
+                <div className="crop-block"><strong>{bed.current_planting.crop} {bed.current_planting.variety}</strong><span>Setev: {bed.current_planting.sowing_date}</span><span>Žetev: približno {bed.current_planting.expected_harvest_date}</span>{bed.current_planting.next_sowing && <span>Nova setev: {bed.current_planting.next_sowing.overdue ? "čaka na žetev" : `približno ${bed.current_planting.next_sowing.date}`}</span>}</div>
               ) : <p className="muted">Pripravljena za novo setev.</p>}
               {bed.has_open_tasks && <small className="task-flag">● odprto opravilo</small>}
             </button>
@@ -1543,7 +1566,7 @@ function BedsView({ crops, beds, bedForm, setBedForm, createBed, openBed, select
             <button className="secondary-button" type="submit">SHRANI VELIKOST</button>
           </form>
           {selectedBed.current_planting ? (
-            <div className="current-cycle"><div><span>Trenutno raste</span><strong>{selectedBed.current_planting.crop} {selectedBed.current_planting.variety}</strong><small>{selectedBed.current_planting.sowing_date} → {selectedBed.current_planting.expected_harvest_date}</small></div><button className="secondary-button" onClick={() => finishPlanting(selectedBed.current_planting.id)}>ZAKLJUČI CIKEL</button></div>
+            <div className="current-cycle"><div><span>Trenutno raste</span><strong>{selectedBed.current_planting.crop} {selectedBed.current_planting.variety}</strong><small>{selectedBed.current_planting.sowing_date} → {selectedBed.current_planting.expected_harvest_date}</small><NextSowing value={selectedBed.current_planting.next_sowing} /></div><button className="secondary-button" onClick={() => finishPlanting(selectedBed.current_planting.id)}>ZAKLJUČI CIKEL</button></div>
           ) : <div className="empty-state-box">Gredica je prazna in pripravljena za setev.</div>}
           <div className="detail-columns">
             <div><h3>Zgodovina</h3>{selectedBed.history.length ? selectedBed.history.map((item) => <div className="history-row" key={item.id}><strong>{item.crop} {item.variety}</strong><span>{item.sowing_date} · {item.status === "active" ? "aktivno" : `zaključeno ${item.completed_on || "(datum ni evidentiran)"}`}</span></div>) : !selectedBed.past_crops?.length && <p className="muted">Zgodovine še ni.</p>}<PastCrops entries={selectedBed.past_crops} onChanged={() => openBed(selectedBed.id)} /></div>
@@ -1664,7 +1687,7 @@ function PlantingView({ crops, beds, plantings, form, setForm, selectedCrop, cha
         {rotationWarning && <div className="rotation-warning"><strong>Opozorilo kolobarja</strong><p>{rotationWarning.message}</p><p>{rotationWarning.warnings?.[0]}</p><div className="warning-actions"><button type="button" onClick={() => setRotationWarning(null)}>IZBERI DRUGO GREDICO</button><button type="button" className="danger-button" onClick={() => savePlanting(true)}>VSEENO POSEJ</button></div></div>}
       </section>
       {suggestions && <PlantingSuggestions suggestions={suggestions} applySuggestion={applySuggestion} />}
-      <section className="panel"><div className="section-heading"><div><p className="eyebrow">Aktivni rastni cikli</p><h2>Setve</h2></div><span>{plantings.length} aktivnih</span></div>{plantings.length === 0 ? <p className="empty-state">Prva setev še ni dodana.</p> : <div className="planting-list">{plantings.map((planting) => <article key={planting.id}><strong>{planting.bed} · {planting.crop} {planting.variety}</strong><span>{planting.sowing_date} → {planting.expected_harvest_date}</span><DynamicDtm prediction={planting.dynamic_dtm} recordType="plantings" recordId={planting.id} />{planting.rotation_override && <small>Kolobar je uporabnik zavestno preglasil.</small>}</article>)}</div>}</section>
+      <section className="panel"><div className="section-heading"><div><p className="eyebrow">Aktivni rastni cikli</p><h2>Setve</h2></div><span>{plantings.length} aktivnih</span></div>{plantings.length === 0 ? <p className="empty-state">Prva setev še ni dodana.</p> : <div className="planting-list">{plantings.map((planting) => <article key={planting.id}><strong>{planting.bed} · {planting.crop} {planting.variety}</strong><span>Setev {planting.sowing_date} · žetev približno {planting.expected_harvest_date}</span><NextSowing value={planting.next_sowing} /><DynamicDtm prediction={planting.dynamic_dtm} recordType="plantings" recordId={planting.id} />{planting.rotation_override && <small>Kolobar je uporabnik zavestno preglasil.</small>}</article>)}</div>}</section>
     </>
   );
 }
@@ -1791,10 +1814,11 @@ function EconomicsView({ beds, plantings, harvests, economics, harvestForm, setH
     <section className="economics-forms">
       <form className="panel compact-form" onSubmit={(event) => submit(event, "/api/harvests", { ...harvestForm, planting_id: Number(harvestForm.planting_id), quantity_kg: Number(harvestForm.quantity_kg) }, () => setHarvestForm({ ...harvestForm, quantity_kg: "", notes: "" }))}>
         <h2>Zabeleži žetev</h2>
-        <label>Aktivna setev<select value={harvestForm.planting_id} onChange={(e) => setHarvestForm({ ...harvestForm, planting_id: e.target.value })} required>{plantings.map((p) => <option key={p.id} value={p.id}>{p.bed} · {p.crop} {p.variety}</option>)}</select></label>
+        <label>Aktivna setev<select value={harvestForm.planting_id} onChange={(e) => setHarvestForm({ ...harvestForm, planting_id: e.target.value, finish_planting: Boolean(plantings.find((p) => String(p.id) === e.target.value)?.resow_after_cut) })} required>{plantings.map((p) => <option key={p.id} value={p.id}>{p.bed} · {p.crop} {p.variety}</option>)}</select></label>
         <label>Datum<input type="date" value={harvestForm.harvest_date} onChange={(e) => setHarvestForm({ ...harvestForm, harvest_date: e.target.value })} required /></label>
         <label>Količina (kg)<input type="number" min="0.01" step="0.01" value={harvestForm.quantity_kg} onChange={(e) => setHarvestForm({ ...harvestForm, quantity_kg: e.target.value })} required /></label>
         <label>Kakovost<select value={harvestForm.quality} onChange={(e) => setHarvestForm({ ...harvestForm, quality: e.target.value })}><option value="A">A – prva</option><option value="B">B – druga</option><option value="waste">Odpad</option></select></label>
+        <label className="check-label"><input type="checkbox" checked={harvestForm.finish_planting} onChange={(e) => setHarvestForm({ ...harvestForm, finish_planting: e.target.checked })} /> Gredica je po tej žetvi prazna in pripravljena za novo setev</label>
         <button className="primary-button">SHRANI ŽETEV</button>
       </form>
       <form className="panel compact-form" onSubmit={(event) => submit(event, "/api/costs", { ...costForm, bed_id: Number(costForm.bed_id), planting_id: costForm.planting_id ? Number(costForm.planting_id) : null, amount_eur: Number(costForm.amount_eur) }, () => setCostForm({ ...costForm, amount_eur: "", description: "" }))}>
@@ -2199,8 +2223,13 @@ const standardYieldPerPlant = (cropName = "") => {
   return 0.3;
 };
 
+function NextSowing({ value }) {
+  if (!value) return null;
+  return <small>{value.overdue ? "Predvidena žetev je že mimo. Ko jo vpišeš, je gredica prosta za novo setev." : `Nova setev približno ${value.date}. ${value.basis}`}{!value.same_crop_in_season && ` Za isto sorto takrat ni sezona; izberi drugo kulturo.`}</small>;
+}
+
 function GredicnikView({ crops, beds, savePlan }) {
-  const [form, setForm] = useState({ bed_id: "", crop_id: "", variety_id: "", region: "centralna", environment: "outdoor", altitude_m: "300", propagation_method: "direct", harvest_type: "full_size", mode: "standard", rows: "3", row_spacing_cm: "25", plant_spacing_cm: "25", sowing_date: today, succession_count: "1", succession_interval_days: "14" });
+  const [form, setForm] = useState({ bed_id: "", crop_id: "", variety_id: "", region: "centralna", environment: "outdoor", altitude_m: "300", propagation_method: "direct", harvest_type: "full_size", mode: "standard", rows: "3", row_spacing_cm: "25", plant_spacing_cm: "25", sowing_date: today, succession_count: "1", succession_interval_days: "14", resow_after_harvest: true });
   const [saving, setSaving] = useState(false);
   const selectedBed = beds.find((bed) => String(bed.id) === String(form.bed_id));
   const selectedCrop = crops.find((crop) => String(crop.id) === String(form.crop_id));
@@ -2327,7 +2356,7 @@ function GredicnikView({ crops, beds, savePlan }) {
     const regrowthNote = cutAndRegrow ? `; ${result.cuts} rezi v razmiku ${result.regrowthMin}–${result.regrowthMax} dni` : "";
     const greenFruitNote = greenFruit ? `; približno ${result.harvestEvents} obiranj na ${result.harvestIntervalDays} dni` : "";
     const notes = `Gredičnik: ${modeLabel}; vzgoja ${propagationLabel(form.propagation_method)}${nurseryNote}; spravilo ${harvestTypeLabel(form.harvest_type)}${regrowthNote}${greenFruitNote}; zasedenost gredice približno ${result.bedOccupancyDays} dni; oprema ${spacingRecommendation.equipment}; ${spacingRecommendation.setup}; gredica ${result.width.toFixed(2)} × ${result.length.toFixed(2)} m (${result.area.toFixed(2)} m²); ${regionLabels[form.region]}, ${form.altitude_m} m n. v.; ${environmentLabel}; izbrani termin ${timing.recommended ? "je v priporočenem oknu" : "je zunaj priporočenega okna"} (${timing.monthsLabel}); podnebni popravek ${result.climateAdjustment >= 0 ? "+" : ""}${result.climateAdjustment} dni; razmik vrst ${form.row_spacing_cm} cm; odmik od robov ${result.edgeMarginCm.toFixed(1)} cm; razmik v vrsti ${form.plant_spacing_cm} cm; ${denseHarvest ? `${result.seedGrams.toFixed(1)} g semena` : `${result.plants} rastlin; približno ${result.seeds} semen`}.`;
-    await savePlan({ bed_id: Number(form.bed_id), crop_id: Number(form.crop_id), variety_id: Number(form.variety_id), sowing_date: result.sowingDate, transplant_date: result.transplantDate, expected_harvest_date: result.firstHarvestDate, expected_yield_kg: Number(result.expectedYield.toFixed(2)), succession_count: Number(form.succession_count), succession_interval_days: Number(form.succession_interval_days), notes });
+    await savePlan({ bed_id: Number(form.bed_id), crop_id: Number(form.crop_id), variety_id: Number(form.variety_id), sowing_date: result.sowingDate, transplant_date: result.transplantDate, expected_harvest_date: result.firstHarvestDate, expected_bed_release_date: result.bedReleaseDate, resow_after_harvest: form.resow_after_harvest, expected_yield_kg: Number(result.expectedYield.toFixed(2)), succession_count: Number(form.succession_count), succession_interval_days: Number(form.succession_interval_days), notes });
     setSaving(false);
   }
 
@@ -2395,7 +2424,8 @@ function GredicnikView({ crops, beds, savePlan }) {
           <div className="section-heading gredicnik-step"><div><p className="eyebrow">3. Ponavljanje</p><h2>Succession planting</h2></div></div>
           <div className="gredicnik-fields compact-fields">
             <label>Število zaporednih setev<input type="number" min="1" max="20" value={form.succession_count} onChange={(e) => setForm({ ...form, succession_count: e.target.value })} required /></label>
-            <label>Razmik med setvami (dni)<input type="number" min="1" value={form.succession_interval_days} onChange={(e) => setForm({ ...form, succession_interval_days: e.target.value })} required /></label>
+            <label className="check-label"><input type="checkbox" checked={form.resow_after_harvest} onChange={(e) => setForm({ ...form, resow_after_harvest: e.target.checked })} /> Po vsaki žetvi naslednji dan znova zasej isto gredico</label>
+            <label>Razmik med setvami (dni)<input type="number" min="1" disabled={form.resow_after_harvest} value={form.succession_interval_days} onChange={(e) => setForm({ ...form, succession_interval_days: e.target.value })} required /></label>
           </div>
         </section>
         <aside className="panel gredicnik-result">
@@ -2424,7 +2454,8 @@ function PlanningView({ crops, beds, plans, calendar, forecast, form, setForm, s
   function chooseProductionProposal(proposal) {
     setForm({bed_id:String(proposal.bed_id),crop_id:String(proposal.crop_id),variety_id:String(proposal.variety_id),
       sowing_date:proposal.sowing_date,transplant_date:proposal.transplant_date || "",expected_yield_kg:"",
-      succession_count:"1",succession_interval_days:"14",notes:"Predlog lokalnega Production Plannerja; pred shranjevanjem preveri pogoje pridelave, seme in razpoložljivo delo."});
+      succession_count:String(1+(proposal.resowings?.length||0)),succession_interval_days:"14",
+      resow_after_harvest:Boolean(proposal.resowings?.length),notes:"Predlog lokalnega Production Plannerja; pred shranjevanjem preveri pogoje pridelave, seme in razpoložljivo delo."});
     document.getElementById("production-plan-form")?.scrollIntoView({behavior:"smooth",block:"start"});
   }
   return <>
@@ -2438,7 +2469,8 @@ function PlanningView({ crops, beds, plans, calendar, forecast, form, setForm, s
         <label>Presajanje<input type="date" value={form.transplant_date} onChange={(e) => setForm({ ...form, transplant_date: e.target.value })} /></label>
         <label>Pričakovano (kg)<input type="number" min="0.1" step="0.1" value={form.expected_yield_kg} onChange={(e) => setForm({ ...form, expected_yield_kg: e.target.value })} required /></label>
         <label>Število setev<input type="number" min="1" max="20" value={form.succession_count} onChange={(e) => setForm({ ...form, succession_count: e.target.value })} required /></label>
-        <label>Razmik (dni)<input type="number" min="1" value={form.succession_interval_days} onChange={(e) => setForm({ ...form, succession_interval_days: e.target.value })} required /></label>
+        <label className="check-label"><input type="checkbox" checked={form.resow_after_harvest} onChange={(e) => setForm({ ...form, resow_after_harvest: e.target.checked })} /> Po vsaki žetvi naslednji dan znova zasej isto gredico</label>
+        <label>Razmik (dni)<input type="number" min="1" disabled={form.resow_after_harvest} value={form.succession_interval_days} onChange={(e) => setForm({ ...form, succession_interval_days: e.target.value })} required /></label>
         <button className="primary-button">DODAJ V NAČRT</button>
       </form>
     </section>
@@ -2446,7 +2478,7 @@ function PlanningView({ crops, beds, plans, calendar, forecast, form, setForm, s
     <HarvestComparison />
     <DtmLearning plans={plans} onApplied={reloadData} />
     <section className="planning-summary-grid">
-      <div className="panel"><div className="section-heading"><div><p className="eyebrow">Obdobje</p><h2>Koledar dela</h2></div></div><div className="range-form"><label>Od<input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></label><label>Do<input type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></label></div><div className="calendar-list">{calendar.map((event, index) => <article key={`${event.date}-${event.type}-${index}`}><time>{event.date}</time><div><strong>{event.title}</strong><span>{event.bed ? `Gredica ${event.bed}` : event.type === "delivery" ? "Prodaja" : "Splošno"}</span></div><span className={`event-type ${event.type}`}>{event.type === "sowing" ? "Setev" : event.type === "transplant" ? "Presajanje" : event.type === "planned_harvest" ? "Žetev" : event.type === "delivery" ? "Dostava" : "Opravilo"}</span></article>)}</div></div>
+      <div className="panel"><div className="section-heading"><div><p className="eyebrow">Obdobje</p><h2>Koledar dela</h2></div></div><div className="range-form"><label>Od<input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></label><label>Do<input type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></label></div><div className="calendar-list">{calendar.map((event, index) => <article key={`${event.date}-${event.type}-${index}`}><time>{event.date}</time><div><strong>{event.title}</strong><span>{event.bed ? `Gredica ${event.bed}` : event.type === "delivery" ? "Prodaja" : "Splošno"}</span></div><span className={`event-type ${event.type}`}>{event.type === "sowing" ? "Setev" : event.type === "transplant" ? "Presajanje" : event.type === "planned_harvest" ? "Žetev" : event.type === "next_sowing" ? "Nova setev" : event.type === "delivery" ? "Dostava" : "Opravilo"}</span></article>)}</div></div>
       <div className="panel"><div className="section-heading"><div><p className="eyebrow">Ponudba in povpraševanje</p><h2>Napoved pridelka</h2></div></div>{forecast.warnings.map((warning) => <div className="forecast-warning" key={warning}>⚠ {warning}</div>)}<div className="forecast-list">{forecast.rows.map((row) => <article key={row.crop_id}><div><strong>{row.crop}</strong><span>Zaloga {row.current_stock_kg} kg + načrt {row.planned_yield_kg} kg − naročila {row.confirmed_demand_kg} kg</span></div><b className={row.shortage ? "negative" : "positive"}>{row.projected_balance_kg} kg</b></article>)}</div></div>
     </section>
     <WorkloadForecast plans={plans} start={start} end={end} />

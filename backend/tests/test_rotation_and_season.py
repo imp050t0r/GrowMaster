@@ -3,10 +3,10 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from app.main import rotation_preview
+from app.main import create_crop_plan, rotation_preview
 from app.models import Crop, Planting, Variety
 from app.planting_advisor import best_variety, families_by_year, rotation_families, variety_seasonal_assessment
-from app.schemas import PlantingCreate
+from app.schemas import CropPlanCreate, PlantingCreate
 from app.successor_routes import next_crop_suggestions
 from test_succession import setup
 
@@ -68,8 +68,34 @@ def test_unknown_history_is_stated_and_legacy_family_still_warns(setup):
 
 
 def test_years_are_grouped_newest_first():
-    groups = families_by_year([(date(2030, 1, 1), {"A"}), (date(2028, 1, 1), {"B"}), (date(2020, 1, 1), {"C"})], SOWING)
+    groups = families_by_year([(date(2030, 1, 1), {"S"}), (date(2029, 12, 31), {"A"}), (date(2028, 1, 1), {"B"}), (date(2020, 1, 1), {"C"})], SOWING)
     assert groups == [{"A"}, set(), {"B"}, set()]
+
+
+def test_repeated_sowing_in_one_season_is_one_rotation_year(setup):
+    db, beds, *_ = setup
+    lettuce, cabbage = add_crop(db, "Solata T", "Asteraceae"), add_crop(db, "Zelje T", "Brassicaceae")
+    add_history(db, beds[0], lettuce, date(2030, 3, 1), date(2030, 5, 1))
+    result = preview(db, beds[0], lettuce)
+    assert not result.requires_override and "tej sezoni" in result.message
+    rows = {r["crop"]: r for r in next_crop_suggestions(beds[0].id, SOWING, 20, 5.0, db)["suggestions"]}
+    assert rows["Solata T"]["rotation_safe"] and rows["Solata T"]["score"] > rows["Zelje T"]["score"]
+    # An earlier year still counts, even when the family was also grown this season.
+    add_history(db, beds[0], lettuce, date(2029, 6, 1))
+    assert preview(db, beds[0], lettuce).requires_override
+
+
+def test_plan_is_saved_with_a_rotation_warning_and_the_grower_decides(setup):
+    db, beds, *_ = setup
+    lettuce = add_crop(db, "Solata T", "Asteraceae")
+    add_history(db, beds[0], lettuce, date(2029, 6, 1))
+    make = lambda bed, day: create_crop_plan(CropPlanCreate(
+        bed_id=bed.id, crop_id=lettuce.id, variety_id=lettuce.varieties[0].id, sowing_date=day, expected_yield_kg=1,
+        succession_count=2, succession_interval_days=50), db)
+    result = make(beds[0], SOWING)
+    assert len(result["plans"]) == 2 and sum("odločitev je tvoja" in w for w in result["warnings"]) == 2
+    assert not make(beds[1], SOWING)["warnings"]  # Two sowings in one season.
+    assert any("odločitev je tvoja" in w for w in make(beds[1], date(2031, 5, 10))["warnings"])  # Earlier plans count.
 
 
 def test_unlisted_mixture_counts_as_common_leaf_families():

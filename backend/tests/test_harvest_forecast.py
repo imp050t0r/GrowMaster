@@ -82,7 +82,7 @@ def test_forecast_scopes_farm_status_and_does_not_assign_unknown_quantity(setup)
 
 def test_repeated_harvest_retains_cycle_total_without_weekly_distribution(setup):
     db,_,variety,_,plan,client=setup
-    variety.harvest_methods='full_size,cut_and_regrow'
+    variety.harvest_methods='full_size,green_fruit'
     plan();db.commit();report=get(client)
     row=report['rows'][0]
     assert row['planned_cycle_kg']==10 and row['scheduled_first_harvest_kg'] is None

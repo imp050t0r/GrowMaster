@@ -531,7 +531,12 @@ def _sync_kc_only(state, local_now, db):
     sent = 0
     rows = [row for row in smart_irrigation_preview(local_now.date(), db)["rows"] if row["status"] == "draft"]
     try:
-        payloads = [validated_kc_action(row["action"]) for row in rows]
+        for row in rows:
+            validated_kc_action(row["action"])
+        payloads = [validated_kc_action(row["action"]) for row in one_kc_per_zone(rows)]
+        # A harvested bed must not keep using water like the crop that left it.
+        payloads += [SmartIrrigationKcPayload(entity_id=zone, new_multiplier_value=0).model_dump()
+                     for zone in empty_zones(db)]
         with httpx.Client(timeout=10.0, follow_redirects=False) as client:
             for payload in payloads:
                 response = client.get(f"{base_url}/api/states/{payload['entity_id']}", headers=ha_headers(token))
@@ -1282,6 +1287,15 @@ def daily_readiness(day: date, db: Session = Depends(get_db)):
     for planting in active:
         latest_by_bed.setdefault(planting.bed_id, planting)
     ha_state_cache = {}
+    zone_sizes = {}
+    for bed_profile in bed_profiles.values():
+        if bed_profile.smart_irrigation_entity:
+            zone_sizes[bed_profile.smart_irrigation_entity] = zone_sizes.get(bed_profile.smart_irrigation_entity, 0) + 1
+    shared_kc = {}
+    if any(size > 1 for size in zone_sizes.values()):
+        shared_kc = {row["bed_id"]: row["multiplier"] for row in smart_irrigation_preview(day, db)["rows"]
+                     if row["status"] == "draft"
+                     and zone_sizes.get(row["action"]["target"]["entity_id"], 0) > 1}
     for bed in beds:
         planting = latest_by_bed.get(bed.id)
         if planting is None:
@@ -1299,8 +1313,10 @@ def daily_readiness(day: date, db: Session = Depends(get_db)):
             other_beds = [other_id for other_id, other in bed_profiles.items()
                           if other_id != bed.id and other.mode == "smart_irrigation"
                           and other.smart_irrigation_entity == profile.smart_irrigation_entity]
-            if other_beds:
-                reasons.append("Ista Smart Irrigation cona je dodeljena več gredicam; Kc posamezne kulture ni mogoče varno uskladiti.")
+            if other_beds and planting.crop_id in crop_profiles and bed.id not in shared_kc:
+                reasons.append("Ista Smart Irrigation cona je dodeljena več gredicam, vendar skupnega Kc zanje ni mogoče določiti.")
+            if other_beds and automatic_executor(_read_automatic_state()) == "growmaster":
+                reasons.append("GrowMaster skupne Smart Irrigation cone ne zaliva sam; za izvedbo izberi Home Assistant.")
         if profile and profile.mode == "soil_sensor" and not profile.irrigation_zone:
             reasons.append("Izbran je način s senzorjem vlage, vendar namakalna cona ni nastavljena.")
         sensor_group = sensor_groups.get(profile.wh51_group) if profile and profile.wh51_group else None
@@ -1443,6 +1459,7 @@ def daily_readiness(day: date, db: Session = Depends(get_db)):
             reasons.append("Datum setve in napoved pobiranja ne določata veljavnega rastnega cikla.")
         crop_profile = crop_profiles.get(planting.crop_id)
         kc_expected = getattr(crop_profile, "kc_" + suggested_stage) if crop_profile and suggested_stage else None
+        kc_expected = shared_kc.get(bed.id, kc_expected)
         kc_sync_status = "not_applicable"
         if profile and profile.mode == "smart_irrigation":
             if kc_expected is None or smart_irrigation_multiplier_current is None:
@@ -1598,6 +1615,58 @@ def opensprinkler_preview(day: date, db: Session = Depends(get_db)):
             "Akcije ne ponavljaj samodejno: ni evidence izvedbe ali zaščite pred ponovnim zagonom."}
 
 
+SHARED_ZONE_SOWING_SPREAD_DAYS = 14
+
+
+def apply_shared_zone_kc(rows, bed_ids, beds):
+    """Agree on one Kc for beds that share a Smart Irrigation zone.
+
+    Equal Kc values are always compatible. Otherwise only one crop sown within
+    two weeks may share a zone, and the highest Kc applies so no bed runs dry.
+    """
+    if not rows:
+        return
+    if any(row["reasons"] for row in rows):
+        for row in rows:
+            if not row["reasons"]:
+                row["reasons"].append("Druga gredica v isti Smart Irrigation coni še nima vseh podatkov za Kc.")
+        return
+    values = [row["bed_multiplier"] for row in rows]
+    sowings = [date.fromisoformat(row["sowing_date"]) for row in rows]
+    equal = max(values) - min(values) <= 0.001
+    similar = (len({row["crop_id"] for row in rows}) == 1
+               and (max(sowings) - min(sowings)).days <= SHARED_ZONE_SOWING_SPREAD_DAYS)
+    if not equal and not similar:
+        for row in rows:
+            row["reasons"].append(
+                "Ista Smart Irrigation cona je povezana z več gredicami z različnimi potrebami po vodi; "
+                f"skupna cona zahteva isto kulturo, posejano v največ {SHARED_ZONE_SOWING_SPREAD_DAYS} dneh, ali enak Kc.")
+        return
+    empty = sorted(beds[bed_id].name for bed_id in bed_ids
+                   if bed_id in beds and bed_id not in {row["bed_id"] for row in rows})
+    for row in rows:
+        row["zone_multiplier"] = max(values)
+        row["notes"].append(f"Skupna cona za {len(bed_ids)} gredic." + (
+            "" if equal else " Uporabljen je najvišji Kc med njimi."))
+        if empty:
+            row["notes"].append(f"Brez aktivne zasaditve v tej coni: {', '.join(empty)}; zalije se skupaj z ostalimi.")
+
+
+def empty_zones(db):
+    """Linked zones whose beds have no active planting at all: their crop water use is zero."""
+    zones = {}
+    for bed_id, profile in bed_profiles_with_mappings(db).items():
+        if profile.smart_irrigation_entity:
+            zones.setdefault(profile.smart_irrigation_entity, []).append(bed_id)
+    planted = set(db.scalars(select(Planting.bed_id).where(Planting.farm_id == FARM_ID, Planting.status == "active")))
+    return {zone: bed_ids for zone, bed_ids in zones.items() if not planted.intersection(bed_ids)}
+
+
+def one_kc_per_zone(rows):
+    """Beds in a shared zone carry the same action; send it once."""
+    return list({row["action"]["target"]["entity_id"]: row for row in reversed(rows)}.values())[::-1]
+
+
 @router.get("/smart-irrigation")
 def smart_irrigation_preview(day: date, db: Session = Depends(get_db)):
     """Draft current-crop Kc updates; never calculate or start a run."""
@@ -1630,7 +1699,7 @@ def smart_irrigation_preview(day: date, db: Session = Depends(get_db)):
             "sowing_date": str(planting.sowing_date), "status": "blocked",
             "stage": None, "stage_requires_confirmation": False,
             "stage_source": None, "stage_progress_pct": None,
-            "multiplier": None, "action": None, "yaml": None, "reasons": [],
+            "multiplier": None, "action": None, "yaml": None, "reasons": [], "notes": [],
         }
         reasons = item["reasons"]
         days_after_sowing = (day - planting.sowing_date).days
@@ -1652,28 +1721,37 @@ def smart_irrigation_preview(day: date, db: Session = Depends(get_db)):
             reasons.append("Gredica je nastavljena na način s talnim senzorjem.")
         if not zone_entity:
             reasons.append("Gredica nima povezane Smart Irrigation cone.")
-        elif len(mapped_zones.get(zone_entity, [])) > 1:
-            reasons.append("Ista Smart Irrigation cona je povezana z več gredicami; Kc mora biti določen enkrat na cono.")
         multiplier = getattr(crop_profile, "kc_" + stage) if crop_profile and stage else None
         if multiplier is None or not math.isfinite(multiplier) or not 0 <= multiplier <= 2:
             reasons.append("Koeficient Kc ni veljaven.")
-        if not reasons:
-            action = {
+        item["bed_multiplier"] = multiplier
+        item["_zone"] = zone_entity
+        rows.append(item)
+
+    for zone_entity, bed_ids in mapped_zones.items():
+        if len(bed_ids) > 1:
+            apply_shared_zone_kc([row for row in rows if row["_zone"] == zone_entity], bed_ids, beds)
+    for item in rows:
+        zone_entity, multiplier = item.pop("_zone"), item.pop("bed_multiplier")
+        if item["reasons"]:
+            continue
+        multiplier = item.pop("zone_multiplier", multiplier)
+        item.update(
+            status="draft", multiplier=multiplier,
+            action={
                 "action": "smart_irrigation.set_multiplier",
                 "target": {"entity_id": zone_entity},
                 "data": {"new_multiplier_value": multiplier},
-            }
-            item.update(
-                status="draft", action=action, multiplier=multiplier,
-                yaml=("action: smart_irrigation.set_multiplier\n"
-                      f"target:\n  entity_id: {zone_entity}\n"
-                      f"data:\n  new_multiplier_value: {multiplier}\n"),
-            )
-        rows.append(item)
+            },
+            yaml=("action: smart_irrigation.set_multiplier\n"
+                  f"target:\n  entity_id: {zone_entity}\n"
+                  f"data:\n  new_multiplier_value: {multiplier}\n"),
+        )
 
     return {
         "day": str(day), "automatic_execution": False, "requires_manual_review": True,
         "rows": rows,
+        "empty_beds": sorted(beds[bed_id].name for bed_ids in empty_zones(db).values() for bed_id in bed_ids if bed_id in beds),
         "note": "Osnutki Kc izhajajo iz aktivne kulture in profila kulture, ne iz shranjenega dnevnega izračuna. "
                 "Fazo GrowMaster samodejno oceni iz datuma setve in pričakovanega pobiranja; uporabi dinamični datum pobiranja, če je na voljo. "
                 "Pred pošiljanjem preveri kulturo, Kc in HA cono. Pošlje se samo Kc; GrowMaster ne sproži namakanja.",
@@ -1919,7 +1997,10 @@ def send_smart_irrigation(day: date, db: Session = Depends(get_db)):
     if not ready:
         raise HTTPException(409, "Ni veljavnih Kc posodobitev. Preveri aktivno kulturo, profil kulture in Smart Irrigation cono.")
     try:
-        kc_payloads = [validated_kc_action(row.get("action")) for row in ready]
+        for row in ready:
+            validated_kc_action(row.get("action"))
+        ready = one_kc_per_zone(ready)
+        kc_payloads = [validated_kc_action(row["action"]) for row in ready]
     except ValueError as exc:
         raise HTTPException(409, "Neveljavna cona ali Kc; nobena posodobitev ni bila poslana.") from exc
     sent = []

@@ -57,6 +57,8 @@ def last_growing_day(planting) -> date:
 def families_by_year(cycles, start: date, last_crop_family: str | None = None) -> list[set[str]]:
     """Group (last day, families) by full years before start; index 0 is the last year.
 
+    Cycles that ended in the start's own calendar year belong to the same season
+    and are left out: see same_season_families.
     Returns an empty list only when nothing is known about the bed.
     """
     cycles = list(cycles)
@@ -65,6 +67,8 @@ def families_by_year(cycles, start: date, last_crop_family: str | None = None) -
     limits = [_years_before(start, years) for years in range(1, rotation_years() + 1)]
     grouped = [set() for _ in limits]
     for day, families in cycles:
+        if day.year == start.year:
+            continue
         for index, limit in enumerate(limits):
             if day >= limit:
                 grouped[index] |= families
@@ -72,10 +76,45 @@ def families_by_year(cycles, start: date, last_crop_family: str | None = None) -
     return grouped
 
 
+def same_season_families(cycles, start: date) -> set[str]:
+    """Families already grown on the bed in the start's calendar year.
+
+    Repeated sowings of one family within a season are one rotation year.
+    """
+    return set().union(*(families for day, families in cycles if day.year == start.year))
+
+
+def planting_season_families(plantings, start: date) -> set[str]:
+    return same_season_families(
+        ((last_growing_day(p), rotation_families(p.crop.name, p.crop.family, p.variety.name)) for p in plantings), start)
+
+
 def planting_families_by_year(plantings, start: date, last_crop_family: str | None = None) -> list[set[str]]:
     return families_by_year(
         ((last_growing_day(p), rotation_families(p.crop.name, p.crop.family, p.variety.name)) for p in plantings),
         start, last_crop_family)
+
+
+LEAF_CUT_METHODS = {"baby_leaf", "cut_and_regrow", "leaf"}
+
+
+def _harvest_methods(variety) -> set[str]:
+    return {item.strip() for item in (variety.harvest_methods or "").split(",") if item.strip()}
+
+
+def repeated_harvest(variety) -> bool:
+    """True when the bed stays occupied after the first harvest.
+
+    Leaf crops are cut once and the bed is sown again, also when the variety
+    could regrow. A planned regrowth is recorded as an explicit release date.
+    """
+    methods = _harvest_methods(variety)
+    return (bool(methods & {"green_fruit", "pods", "flushes"}) or methods == {"outer_leaves"}
+            or (variety.harvest_duration_days or 0) > 1)
+
+
+def is_leaf_cut(variety) -> bool:
+    return bool(_harvest_methods(variety) & LEAF_CUT_METHODS) and not repeated_harvest(variety)
 
 
 def _months(value: str | None) -> set[int]:
@@ -154,6 +193,7 @@ def score_candidate(
     seasonal_score: int,
     has_plan_conflict: bool,
     previous_yield_per_m2: float | None,
+    season_families: set[str] | frozenset = frozenset(),
 ) -> dict:
     score = 70 + seasonal_score
     reasons: list[str] = []
@@ -169,7 +209,11 @@ def score_candidate(
         if candidate_families & previous_families:
             repeated_at = index
             break
-    if repeated_at is None:
+    if repeated_at is None and candidate_families & season_families:
+        # Staying with this season's family keeps the others free for later years.
+        score += different_family_bonus + 10
+        reasons.append("Ista družina kot prej v tej sezoni; v kolobarju šteje kot eno leto in ohrani druge družine za naslednja leta.")
+    elif repeated_at is None:
         score += different_family_bonus
         if recent_family_sets:
             reasons.append(

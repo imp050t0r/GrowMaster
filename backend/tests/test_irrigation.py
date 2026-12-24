@@ -569,25 +569,39 @@ def test_smart_irrigation_kc_preview_ignores_beds_without_active_crop(irrigation
     result=c.get(f"/api/irrigation/smart-irrigation?day={date.today()}").json()
     assert result["rows"]==[] and result["requires_manual_review"]
 
-def test_smart_irrigation_draft_blocks_a_zone_shared_by_multiple_beds(irrigation):
+@pytest.mark.parametrize("second_crop,second_age,kc", [
+    (1, 10, 0.5),    # Same crop and sowing date.
+    (1, 20, 1.0),    # Ten days apart: the highest Kc applies to both.
+    (1, 30, None),   # Too far apart.
+    (2, 20, None),   # Different crop with a different Kc.
+    (2, 10, 0.5),    # Different crop, but equal Kc today.
+])
+def test_beds_sharing_a_smart_irrigation_zone_need_one_kc(irrigation, monkeypatch, second_crop, second_age, kc):
     db,c,_=irrigation
-    db.add(Variety(id=1,crop_id=1,name="Testna sorta",days_to_harvest=40,days_spring=40,
-                   days_summer=35,days_autumn=45,days_winter=55))
+    if db.get(Crop,2) is None: db.add(Crop(id=2,name="Druga kultura",family="Test",category="Test"))
+    for n in (1,2):
+        db.add(Variety(id=n,crop_id=n,name=f"Sorta {n}",days_to_harvest=40,days_spring=40,days_summer=35,days_autumn=45,days_winter=55))
+        c.put(f"/api/irrigation/crops/{n}",json={**CP,"kc_initial":0.5,"kc_mid":1.0})
     db.add(Bed(id=3,farm_id=1,name="A2",width_m=1,length_m=10,status="active"))
-    db.add_all([
-        Planting(farm_id=1,bed_id=1,crop_id=1,variety_id=1,sowing_date=date.today()-timedelta(days=10),expected_harvest_date=date.today()+timedelta(days=30),status="active"),
-        Planting(farm_id=1,bed_id=3,crop_id=1,variety_id=1,sowing_date=date.today()-timedelta(days=10),expected_harvest_date=date.today()+timedelta(days=30),status="active"),
-    ])
+    today=date.today()
+    db.add_all([Planting(farm_id=1,bed_id=bed,crop_id=crop,variety_id=crop,sowing_date=today-timedelta(days=age),
+                         expected_harvest_date=today+timedelta(days=60-age),status="active")
+                for bed,crop,age in ((1,1,10),(3,second_crop,second_age))])
     db.commit()
     zone="sensor.smart_irrigation_shared"
-    c.put("/api/irrigation/beds/1",json={**BP,"smart_irrigation_entity":zone})
-    c.put("/api/irrigation/beds/3",json={**BP,"smart_irrigation_entity":zone})
-    c.put("/api/irrigation/daily",json=payload())
-    second={**payload(),"bed_id":3}
-    c.put("/api/irrigation/daily",json=second)
-    rows=c.get(f"/api/irrigation/smart-irrigation?day={date.today()}").json()["rows"]
-    assert len(rows)==2 and all(row["status"]=="blocked" for row in rows)
-    assert all(any("več gredic" in reason for reason in row["reasons"]) for row in rows)
+    for bed in (1,3):
+        assert c.put(f"/api/irrigation/beds/{bed}",json={**BP,"smart_irrigation_entity":zone}).status_code==200
+    rows=c.get(f"/api/irrigation/smart-irrigation?day={today}").json()["rows"]
+    assert len(rows)==2
+    if kc is None:
+        assert all(r["status"]=="blocked" and any("več gredic" in x for x in r["reasons"]) for r in rows)
+    else:
+        assert [r["multiplier"] for r in rows]==[kc,kc] and all("Skupna cona" in r["notes"][0] for r in rows)
+        assert len(irrigation_routes.one_kc_per_zone(rows))==1
+    # GrowMaster's own valve runs never use a shared zone.
+    monkeypatch.setattr(irrigation_routes,"_read_automatic_state",lambda:{"enabled":True,"executor":"growmaster"})
+    ready=c.get(f"/api/irrigation/daily-readiness?day={today}").json()["rows"]
+    assert all(not r["ready"] and any("ne zaliva sam" in x for x in r["reasons"]) for r in ready)
 
 def test_home_assistant_status_does_not_expose_credentials(irrigation,monkeypatch):
     _,c,_=irrigation

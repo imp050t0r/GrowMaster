@@ -116,7 +116,7 @@ def test_same_day_release_requires_next_day(setup):
 
 def test_repeated_harvest_requires_explicit_release(setup):
     db, _, variety, planting, plan, _=setup
-    variety.harvest_methods="full_size,cut_and_regrow"
+    variety.harvest_methods="full_size,green_fruit"
     active=planting(); plan()
     report=succession_state(db)[3]
     assert report["beds"][0]["plans"][0]["blocked"]

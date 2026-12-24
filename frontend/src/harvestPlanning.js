@@ -104,6 +104,9 @@ export function calculateHarvestPlan({
     ? harvestDurationDays
     : regrowthDays * Math.max(0, cuts - 1);
   const finalHarvest = addDays(firstHarvest, repeatedHarvestDays);
+  // Outer leaves are picked until the plant reaches its full-size date.
+  const bedRelease = harvestType === "outer_leaves"
+    ? addDays(fieldStart, Math.max(firstHarvestDays, fullDays)) : finalHarvest;
   const sowing = propagationMethod === "transplant" ? addDays(fieldStart, -nurseryDays) : fieldStart;
   const transplant = propagationMethod === "transplant" ? fieldStart : null;
   const bedOccupancyDays = firstHarvestDays + repeatedHarvestDays;
@@ -129,5 +132,6 @@ export function calculateHarvestPlan({
     nextCutDateLabel: cuts > 1 ? displayDate(addDays(firstHarvest, regrowthDays)) : null,
     nextHarvestDateLabel: harvestType === "green_fruit" ? displayDate(addDays(firstHarvest, harvestIntervalDays)) : null,
     finalHarvestDateLabel: displayDate(finalHarvest),
+    bedReleaseDate: isoDate(bedRelease),
   };
 }

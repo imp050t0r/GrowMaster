@@ -61,12 +61,17 @@ from app.maturity import (
     maturity_days_for_date,
     maturity_details,
 )
+from app.succession import next_sowing_estimate
 from app.planting_advisor import (
+    families_by_year,
+    last_growing_day,
     rotation_families,
     score_candidate,
     NOT_BED_CROP_FAMILIES,
     best_variety,
     planting_families_by_year,
+    planting_season_families,
+    is_leaf_cut,
     rotation_years,
     variety_seasonal_assessment,
 )
@@ -825,6 +830,9 @@ def serialize_planting(planting: Planting) -> dict:
         "expected_bed_release_date": planting.expected_bed_release_date,
         "status": planting.status,
         "rotation_override": planting.rotation_override,
+        "resow_after_cut": is_leaf_cut(planting.variety),
+        "next_sowing": (next_sowing_estimate(planting, planting.bed.location if planting.bed else None)
+                        if planting.status == "active" else None),
         "dynamic_dtm": serialized_prediction(planting),
         **maturity_details(planting.variety, planting.sowing_date),
     }
@@ -1173,8 +1181,8 @@ def rotation_preview(payload: PlantingCreate, db: Session) -> RotationPreview:
         .order_by(Planting.sowing_date.desc(), Planting.id.desc())
     ).all())
     candidate_families = rotation_families(crop.name, crop.family, variety.name)
-    family_years = planting_families_by_year(
-        [*history, *load_past_crops(db, bed.id)], payload.sowing_date, bed.last_crop_family)
+    cycles = [*history, *load_past_crops(db, bed.id)]
+    family_years = planting_families_by_year(cycles, payload.sowing_date, bed.last_crop_family)
     repeated_families = candidate_families & set().union(*family_years)
     _, _, seasonal_warning = variety_seasonal_assessment(crop, variety, payload.sowing_date, bed.location)
     season_warnings = [seasonal_warning] if seasonal_warning else []
@@ -1186,12 +1194,16 @@ def rotation_preview(payload: PlantingCreate, db: Session) -> RotationPreview:
             code="ROTATION_WARNING",
             message=(
                 f"Na gredici {bed.name} je bila v zadnjih {rotation_years()} letih družina {family_label}. "
-                f"Izbrana zasaditev vključuje isto družino."
+                f"Izbrana zasaditev vključuje isto družino. Končna odločitev je tvoja."
             ),
             warnings=["Priporočena je druga gredica ali daljši presledek v kolobarju.", *season_warnings],
         )
 
+    season_families = candidate_families & planting_season_families(cycles, payload.sowing_date)
     message = (
+        f"Gredica je prosta. Družina {', '.join(sorted(season_families))} je tu že v tej sezoni; "
+        "zaporedne setve v isti sezoni štejejo kot eno leto kolobarja."
+        if season_families else
         f"Gredica je prosta in kolobar zadnjih {rotation_years()} let je ustrezen."
         if family_years else "Gredica je prosta. Zgodovine kolobarja za to gredico še ni."
     )
@@ -1281,6 +1293,8 @@ def planting_suggestions(
         recent_family_sets = planting_families_by_year(
             [*bed_history, *past_by_bed.get(bed.id, [])], payload.sowing_date, bed.last_crop_family
         )
+        season_families = planting_season_families(
+            [*bed_history, *past_by_bed.get(bed.id, [])], payload.sowing_date)
         candidate_family_set = rotation_families(
             crop.name,
             crop.family,
@@ -1311,6 +1325,7 @@ def planting_suggestions(
             seasonal_score,
             has_plan_conflict,
             None,
+            season_families,
         )
         apply_yield_evidence(result, learned_yields.get((bed.id, crop.id)))
         result["reasons"].insert(0, seasonal_reason)
@@ -1360,7 +1375,7 @@ def planting_suggestions(
     recommended_beds = [
         candidate_for(bed, selected_crop, selected_variety) for bed in empty_beds
     ]
-    recommended_beds.sort(key=lambda item: (-item["score"], item["bed"]))
+    recommended_beds.sort(key=lambda item: (not item["rotation_safe"], -item["score"], item["bed"]))
 
     used_crops: set[int] = set()
     used_families: set[str] = set()
@@ -1848,8 +1863,13 @@ def plan_irrigation_valve_group(
         schedule.append((start, harvest, sow, transplant))
     series_id = str(uuid4())
     created = []
+    warnings = []
     for bed in beds:
+        bed_plans = [plan for plan in existing if plan.bed_id == bed.id]
         for start, harvest, sow, transplant in schedule:
+            rotation_warning = plan_rotation_warning(db, bed, crop, variety, start, bed_plans)
+            if rotation_warning:
+                warnings.append(rotation_warning)
             plan = CropPlan(
                 farm_id=DEFAULT_FARM_ID, bed_id=bed.id,
                 crop_id=crop.id, variety_id=variety.id,
@@ -1865,7 +1885,7 @@ def plan_irrigation_valve_group(
     db.flush()
     result = {"zone_id": zone_id, "series_id": series_id,
               "bed_ids": sorted(bed_ids), "plan_ids": [plan.id for plan in created],
-              "cycles": len(schedule)}
+              "cycles": len(schedule), "warnings": warnings}
     db.commit()
     return result
 
@@ -3179,6 +3199,16 @@ def create_harvest(payload: HarvestCreate, db: Session = Depends(get_db)) -> dic
     )
     if planting is None:
         raise HTTPException(status_code=404, detail="Setev ne obstaja.")
+    if payload.finish_planting:
+        if planting.status != "active":
+            raise HTTPException(status_code=409, detail="Rastni cikel je že zaključen; žetev ni bila shranjena.")
+        if payload.harvest_date > date.today():
+            raise HTTPException(status_code=422, detail="Setve ne moreš zaključiti s prihodnjim datumom žetve.")
+        require_group_planting_workflow(db, planting.bed_id)
+        planting.status = "completed"
+        planting.completed_on = payload.harvest_date
+        planting.bed.status = "empty"
+        planting.bed.last_crop_family = planting.crop.family
     harvest = Harvest(
         farm_id=DEFAULT_FARM_ID,
         bed_id=planting.bed_id,
@@ -3193,7 +3223,10 @@ def create_harvest(payload: HarvestCreate, db: Session = Depends(get_db)) -> dic
     db.refresh(harvest)
     harvest.sales = []
     harvest.write_offs = []
-    return {"message": "Žetev je zabeležena.", **serialize_harvest(harvest)}
+    message = "Žetev je zabeležena."
+    if payload.finish_planting:
+        message += f" Setev je zaključena, gredica {planting.bed.name} je prosta za novo setev."
+    return {"message": message, **serialize_harvest(harvest), "bed_freed": payload.finish_planting}
 
 
 @app.get("/api/costs")
@@ -3955,6 +3988,27 @@ def list_crop_plans(
     return [serialize_crop_plan(plan) for plan in db.scalars(statement).all()]
 
 
+def plan_rotation_warning(db: Session, bed: Bed, crop: Crop, variety: Variety, start: date,
+                          other_plans: list[CropPlan]) -> str | None:
+    """Advisory only: a plan is always saved, the grower decides."""
+    plantings = db.scalars(
+        select(Planting)
+        .where(Planting.bed_id == bed.id, Planting.farm_id == DEFAULT_FARM_ID,
+               Planting.status.in_(["active", "completed"]))
+        .options(selectinload(Planting.crop), selectinload(Planting.variety))
+    ).all()
+    cycles = [(last_growing_day(p), rotation_families(p.crop.name, p.crop.family, p.variety.name))
+              for p in [*plantings, *load_past_crops(db, bed.id)]]
+    cycles += [(p.transplant_date or p.sowing_date, rotation_families(p.crop.name, p.crop.family, p.variety.name))
+               for p in other_plans]
+    recent = families_by_year([c for c in cycles if c[0] < start], start, bed.last_crop_family)
+    repeated = rotation_families(crop.name, crop.family, variety.name) & set().union(*recent)
+    if not repeated:
+        return None
+    return (f"{start}: na gredici {bed.name} je v {rotation_years()} letih pred tem družina "
+            f"{', '.join(sorted(repeated))}. Načrt je shranjen; končna odločitev je tvoja.")
+
+
 @app.post("/api/plans", status_code=status.HTTP_201_CREATED)
 def create_crop_plan(payload: CropPlanCreate, db: Session = Depends(get_db)) -> dict:
     require_group_planting_workflow(db, payload.bed_id)
@@ -3975,6 +4029,14 @@ def create_crop_plan(payload: CropPlanCreate, db: Session = Depends(get_db)) -> 
             status_code=422,
             detail="Predvidena žetev ne sme biti pred setvijo ali presajanjem.",
         )
+    first_harvest = payload.expected_harvest_date or (
+        field_start + timedelta(days=maturity_days_for_date(variety, field_start)))
+    if payload.expected_bed_release_date and payload.expected_bed_release_date < first_harvest:
+        raise HTTPException(status_code=422, detail="Gredica se ne more sprostiti pred žetvijo.")
+    release_gap = (payload.expected_bed_release_date - first_harvest if payload.expected_bed_release_date
+                   else timedelta(0))
+    # A grower's own first date also shifts the seasonal estimate of later cycles.
+    own_days = (first_harvest - field_start).days - maturity_days_for_date(variety, field_start)
 
     existing = db.scalars(
         select(CropPlan)
@@ -3988,17 +4050,26 @@ def create_crop_plan(payload: CropPlanCreate, db: Session = Depends(get_db)) -> 
     series_id = str(uuid4())
     created: list[CropPlan] = []
     warnings: list[str] = []
+    next_offset = timedelta(0)
     for index in range(payload.succession_count):
-        offset = timedelta(days=index * payload.succession_interval_days)
+        offset = next_offset if payload.resow_after_harvest else timedelta(days=index * payload.succession_interval_days)
         sowing_date = payload.sowing_date + offset
         transplant_date = payload.transplant_date + offset if payload.transplant_date else None
         bed_start_date = transplant_date or sowing_date
         harvest_date = (
-            payload.expected_harvest_date + offset
+            bed_start_date + timedelta(days=max(7, maturity_days_for_date(variety, bed_start_date) + own_days))
+            if payload.resow_after_harvest and index
+            else payload.expected_harvest_date + offset
             if payload.expected_harvest_date
             else bed_start_date
             + timedelta(days=maturity_days_for_date(variety, bed_start_date))
         )
+        release_date = (harvest_date + release_gap
+                        if payload.expected_bed_release_date or payload.resow_after_harvest else None)
+        next_offset = (release_date or harvest_date) + timedelta(days=1) - field_start
+        season_warning = variety_seasonal_assessment(crop, variety, bed_start_date, bed.location)[2]
+        if season_warning and index:
+            warnings.append(f"{bed_start_date}: {season_warning}")
         overlaps = [
             other
             for other in [*existing, *created]
@@ -4009,6 +4080,9 @@ def create_crop_plan(payload: CropPlanCreate, db: Session = Depends(get_db)) -> 
             warnings.append(
                 f"{sowing_date}: gredica {bed.name} se časovno prekriva z drugim načrtom."
             )
+        rotation_warning = plan_rotation_warning(db, bed, crop, variety, bed_start_date, [*existing, *created])
+        if rotation_warning:
+            warnings.append(rotation_warning)
         if active is not None and index == 0:
             warnings.append(f"Gredica {bed.name} je trenutno zasedena z aktivno setvijo.")
         plan = CropPlan(
@@ -4020,6 +4094,7 @@ def create_crop_plan(payload: CropPlanCreate, db: Session = Depends(get_db)) -> 
             sowing_date=sowing_date,
             transplant_date=transplant_date,
             expected_harvest_date=harvest_date,
+            expected_bed_release_date=release_date,
             expected_yield_kg=payload.expected_yield_kg,
             status="planned",
             notes=payload.notes.strip() if payload.notes else None,
@@ -4171,7 +4246,6 @@ def planning_calendar(
         .where(
             Planting.farm_id == DEFAULT_FARM_ID,
             Planting.status == "active",
-            Planting.expected_harvest_date >= range_start,
             Planting.expected_harvest_date <= range_end,
         )
         .options(
@@ -4188,8 +4262,20 @@ def planning_calendar(
             "bed": planting.bed.name,
             "planting_id": planting.id,
         }
-        for planting in plantings
+        for planting in plantings if planting.expected_harvest_date >= range_start
     )
+    # A bed with its own plan already shows that sowing.
+    planned_beds = set(db.scalars(select(CropPlan.bed_id).where(
+        CropPlan.farm_id == DEFAULT_FARM_ID, CropPlan.status == "planned")))
+    for planting in plantings:
+        estimate = next_sowing_estimate(planting, planting.bed.location)
+        if planting.bed_id in planned_beds or not estimate or not range_start <= estimate["date"] <= range_end:
+            continue
+        events.append({
+            "date": estimate["date"], "type": "next_sowing",
+            "title": f"Predvidena nova setev po kulturi {planting.crop.name} {planting.variety.name}",
+            "bed": planting.bed.name, "planting_id": planting.id,
+        })
     tasks = db.scalars(
         select(Task)
         .where(
