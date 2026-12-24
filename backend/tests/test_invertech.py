@@ -313,11 +313,17 @@ def test_remote_home_ha_cannot_arm_invertech_even_when_commissioned(config):
 
 def test_legacy_config_without_executor_topology_is_locked_by_default(config):
     settings = config.model_dump()
+    settings["enabled"] = True
     settings.pop("executor_topology")
+    # Legacy settings must load (to close an open manual session), but never armed.
+    loaded = Config.model_validate(settings)
+    assert loaded.enabled is False
+    assert loaded.executor_topology == "unverified"
+    assert settings["enabled"] is True  # Validation does not mutate the saved state.
+    assert submit_one(loaded, {}, {}, None, None, None, None, None)["status"] == "blocked"
+    # An explicitly unverified topology is still rejected when enabled.
     with pytest.raises(ValidationError):
-        Config.model_validate(settings)
-    settings["enabled"] = False
-    assert Config.model_validate(settings).executor_topology == "unverified"
+        Config.model_validate({**settings, "executor_topology": "unverified"})
 
 
 
