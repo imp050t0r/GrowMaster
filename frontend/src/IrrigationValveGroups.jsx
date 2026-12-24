@@ -61,7 +61,7 @@ export function IrrigationValveGroups({crops,beds=[]}) {
           succession_count:Number(cycleCount),succession_interval_days:Number(cycleInterval)
         })
       });
-      setMessage(`Načrtovanih ${result.cycles} ciklov za ${result.bed_ids.length} gredic. Aktivacija ni izvedena.`);
+      setMessage(`Načrtovanih ${result.cycles} ciklov za ${result.bed_ids.length} gredic. Aktivacija ni izvedena.${result.warnings?.length?` Opozorila: ${result.warnings.join(" ")}`:""}`);
     }catch(e){setError(e.message);}finally{setBusy(false);}
   };
   const finishGroup=async()=>{

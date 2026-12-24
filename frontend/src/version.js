@@ -1,7 +1,7 @@
 import "./backupCenter";
 import "./seedSupplierSearch";
 
-export const APP_VERSION = "1.25.21";
+export const APP_VERSION = "1.25.22";
 
 // Release 1.25.12 adds live daily Smart Irrigation review with an estimated water volume.
 

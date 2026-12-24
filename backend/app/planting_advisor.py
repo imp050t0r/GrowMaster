@@ -57,6 +57,8 @@ def last_growing_day(planting) -> date:
 def families_by_year(cycles, start: date, last_crop_family: str | None = None) -> list[set[str]]:
     """Group (last day, families) by full years before start; index 0 is the last year.
 
+    Cycles that ended in the start's own calendar year belong to the same season
+    and are left out: see same_season_families.
     Returns an empty list only when nothing is known about the bed.
     """
     cycles = list(cycles)
@@ -65,11 +67,26 @@ def families_by_year(cycles, start: date, last_crop_family: str | None = None) -
     limits = [_years_before(start, years) for years in range(1, rotation_years() + 1)]
     grouped = [set() for _ in limits]
     for day, families in cycles:
+        if day.year == start.year:
+            continue
         for index, limit in enumerate(limits):
             if day >= limit:
                 grouped[index] |= families
                 break
     return grouped
+
+
+def same_season_families(cycles, start: date) -> set[str]:
+    """Families already grown on the bed in the start's calendar year.
+
+    Repeated sowings of one family within a season are one rotation year.
+    """
+    return set().union(*(families for day, families in cycles if day.year == start.year))
+
+
+def planting_season_families(plantings, start: date) -> set[str]:
+    return same_season_families(
+        ((last_growing_day(p), rotation_families(p.crop.name, p.crop.family, p.variety.name)) for p in plantings), start)
 
 
 def planting_families_by_year(plantings, start: date, last_crop_family: str | None = None) -> list[set[str]]:
@@ -154,6 +171,7 @@ def score_candidate(
     seasonal_score: int,
     has_plan_conflict: bool,
     previous_yield_per_m2: float | None,
+    season_families: set[str] | frozenset = frozenset(),
 ) -> dict:
     score = 70 + seasonal_score
     reasons: list[str] = []
@@ -169,7 +187,10 @@ def score_candidate(
         if candidate_families & previous_families:
             repeated_at = index
             break
-    if repeated_at is None:
+    if repeated_at is None and candidate_families & season_families:
+        # Allowed, but a different family keeps the bonus and ranks higher.
+        reasons.append("Zaporedna setev iste družine v isti sezoni; v kolobarju šteje kot eno leto.")
+    elif repeated_at is None:
         score += different_family_bonus
         if recent_family_sets:
             reasons.append(

@@ -1105,14 +1105,10 @@ def test_bed_planting_and_task_workflow() -> None:
         assert crop_forecast["projected_balance_kg"] == 16.5
 
         first_plan, second_plan = plan_series.json()["plans"]
-        rotation_blocked = client.post(
-            f"/api/plans/{first_plan['id']}/activate",
-            json={"override_rotation": False},
-        )
-        assert rotation_blocked.status_code == 409
+        # Same family again within one season is a succession, not a rotation break.
         activated = client.post(
             f"/api/plans/{first_plan['id']}/activate",
-            json={"override_rotation": True},
+            json={"override_rotation": False},
         )
         assert activated.status_code == 200
         assert activated.json()["plan"]["status"] == "activated"

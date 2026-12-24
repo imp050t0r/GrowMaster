@@ -2,7 +2,7 @@
 from datetime import date, timedelta
 
 from app.dynamic_dtm import predict
-from app.planting_advisor import NOT_BED_CROP_FAMILIES, families_by_year, last_growing_day, rotation_families, rotation_years, score_candidate, variety_seasonal_assessment
+from app.planting_advisor import NOT_BED_CROP_FAMILIES, families_by_year, last_growing_day, rotation_families, rotation_years, same_season_families, score_candidate, variety_seasonal_assessment
 from app.succession import field_start, release_estimate
 from app.production_irrigation import irrigation_conflict, proposal_record
 
@@ -47,13 +47,14 @@ def _candidate(bed, crop, variety, plans, history, start, end, today):
                      for p in ordered if field_start(p) < field_date)
     recent = families_by_year(preceding, field_date, bed.last_crop_family)
     following = [rotation_families(p.crop.name, p.crop.family, p.variety.name)
-                 for p in ordered if candidate_end < field_start(p) <= candidate_end + timedelta(days=366 * rotation_years())]
+                 for p in ordered if field_start(p).year != field_date.year and candidate_end < field_start(p) <= candidate_end + timedelta(days=366 * rotation_years())]
     if any(families & previous for previous in recent + following):
         return None
     seasonal_score, seasonal_reason, warning = variety_seasonal_assessment(crop, variety, field_date, bed.location)
     if seasonal_score <= -60:
         return None
-    result = score_candidate(families, recent, prediction["dynamic_dtm_days"], seasonal_score, False, None)
+    result = score_candidate(families, recent, prediction["dynamic_dtm_days"], seasonal_score, False, None,
+                             same_season_families(preceding, field_date))
     result["reasons"].insert(0, seasonal_reason)
     result["reasons"].append("Celotno ocenjeno okno prve žetve se prilega obdobju brez prekrivanja z obstoječimi načrti.")
     if warning:
@@ -101,7 +102,7 @@ def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *,
                     else:
                         candidates.append(candidate)
         if not candidates:
-            skipped.append({"bed_id": bed.id, "bed": bed.name, "reason": " ".join(dict.fromkeys(irrigation_reasons)) if irrigation_reasons else "Ni ustrezne kombinacije: preveri kolobar, prosto obdobje, sezono, način vzgoje in podatke sorte. Večkratno pobiranje ni samodejno razporejeno."})
+            skipped.append({"bed_id": bed.id, "bed": bed.name, "reason": " ".join(dict.fromkeys(irrigation_reasons)) if irrigation_reasons else "Ni ustreznega predloga po kolobarju ali podatkih; svojo izbiro lahko vedno načrtuješ ali poseješ ročno. Preveri kolobar, prosto obdobje, sezono, način vzgoje in podatke sorte. Večkratno pobiranje ni samodejno razporejeno."})
             continue
         candidates.sort(key=lambda c: (counts.get(c["crop_id"], 0), -c["score"], c["sowing_date"], c["crop_id"], c["variety_id"]))
         chosen = candidates[0]

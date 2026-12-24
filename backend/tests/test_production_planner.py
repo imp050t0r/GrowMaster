@@ -207,11 +207,12 @@ def test_shifts_after_confirmed_release_and_preserves_existing_plan(setup):
     assert row['sowing_date']==str(START+timedelta(days=36))
     assert occupied.sowing_date==START and occupied.expected_bed_release_date==START+timedelta(days=35)
 
-def test_next_planned_family_is_not_invalidated_by_inserting_same_family(setup):
+@pytest.mark.parametrize('days,proposed', [(80, True), (300, False)])  # Same season; next year.
+def test_next_planned_family_is_not_invalidated_by_inserting_same_family(setup, days, proposed):
     db,beds,variety,_,plan,client=prepare(setup)
-    upcoming=plan();upcoming.sowing_date=START+timedelta(days=80);upcoming.expected_harvest_date=END+timedelta(days=10)
+    upcoming=plan();upcoming.sowing_date=START+timedelta(days=days);upcoming.expected_harvest_date=START+timedelta(days=days+60)
     db.commit();report=request(client,[variety.crop_id]).json()
-    assert beds[0].id not in {p['bed_id'] for p in report['proposals']}
+    assert (beds[0].id in {p['bed_id'] for p in report['proposals']}) is proposed
 
 def test_completed_history_rotation_and_foreign_history_scoping(setup):
     db,beds,variety,planting,_,client=prepare(setup)

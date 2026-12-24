@@ -18,6 +18,7 @@ from app.planting_advisor import (
     score_candidate,
     best_variety,
     planting_families_by_year,
+    planting_season_families,
     variety_seasonal_assessment,
 )
 from app.seed_quantity import calculate_seed_quantity
@@ -265,6 +266,7 @@ def next_crop_suggestions(
     recent_history = history[:4]
     recent_family_sets = planting_families_by_year(
         [*history, *load_past_crops(db, bed.id)], target_date, bed.last_crop_family)
+    season_families = planting_season_families([*history, *load_past_crops(db, bed.id)], target_date)
 
     plans = list(
         db.scalars(
@@ -336,6 +338,7 @@ def next_crop_suggestions(
             seasonal_score,
             has_plan_conflict,
             None,
+            season_families,
         )
         apply_yield_evidence(result, learned_yields.get((bed.id, crop.id)))
         result["reasons"].insert(0, seasonal_reason)
