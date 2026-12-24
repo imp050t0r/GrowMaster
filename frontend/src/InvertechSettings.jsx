@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from "react";
 import {apiRequest} from "./platform";
-import {invertechForm, invertechPayload, waveshareCForm, applyGatewayToInvertech} from "./invertechSettings.js";
+import {invertechForm, invertechPayload, waveshareCForm, applyGatewayToInvertech, invertechState} from "./invertechSettings.js";
 
 export function InvertechSettings({haConfigured}) {
   const [saved, setSaved] = useState(null), [form, setForm] = useState(() => invertechForm(null));
@@ -194,7 +194,7 @@ export function InvertechSettings({haConfigured}) {
     {!saved?.enabled && <button type="button" className="primary-button" disabled={busy || !saved?.commissioned || saved?.executor_topology !== "garden_local_ha" || dirty || !haConfigured} onClick={toggle}>VKLJUČI INVERTECH</button>}
     <p>Vključitev je mogoča samo za dejansko lokalni HA na vrtu z neodvisno fizično varnostno verigo. Domači HA prek Tailscale ni lokalni varnostni izvajalnik. Vključitev zahteva shranjene, lokalno preizkušene nastavitve in nameščen ustrezen paket HA. Napako ponastaviš lokalno v HA. Izključitev ni izklop v sili.</p>
     {snapshot && <article aria-label="Meritve Invertech"><h4>Posnetek meritev · {snapshot.at}</h4>
-      <dl>{[["pressure_bar", "Tlak", "bar"], ["setpoint_bar", "Potrjeni nastavljeni tlak", "bar"], ["current_a", "Tok", "A"], ["frequency_hz", "Frekvenca", "Hz"], ["power_w", "Moč", "W"], ["status", "Koda stanja", ""], ["alarm_bits", "Alarmi (bitna maska)", ""]].map(([key, label, unit]) => <React.Fragment key={key}><dt>{label}</dt><dd>{snapshot.values[key]} {unit}</dd></React.Fragment>)}</dl>
+      <dl>{[["pressure_bar", "Tlak", "bar"], ["setpoint_bar", "Potrjeni nastavljeni tlak", "bar"], ["current_a", "Tok", "A"], ["frequency_hz", "Frekvenca", "Hz"], ["power_w", "Moč", "W"], ["status", "Stanje", ""], ["alarm_bits", "Alarmi (bitna maska)", ""]].map(([key, label, unit]) => <React.Fragment key={key}><dt>{label}</dt><dd>{key === "status" ? invertechState(snapshot.values[key]) : snapshot.values[key]} {unit}</dd></React.Fragment>)}</dl>
       <p>P024: {snapshot.values.eeprom_off ? "OFF" : "ON"}. {snapshot.values.alarm_bits ? "Prisoten je alarm." : "V posnetku ni aktivnih alarmov."}</p>
       <p>Posnetek se ne osvežuje samodejno in ni potrditev dejansko zalite vode.</p>
     </article>}

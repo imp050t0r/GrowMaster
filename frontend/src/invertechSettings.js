@@ -69,3 +69,11 @@ export function applyGatewayToInvertech(form, gateway) {
     commissioned: false,
   };
 }
+
+// Register 5161, NASTEC Modbus manual V5.0, section 12.3.
+const INVERTECH_STATES = ["izključen, motor stoji", "izključen, alarm", "pripravljen, motor stoji", "motor stoji, ni vode",
+  "motor stoji, digitalni vhod", "izključen, motor se ustavlja", "motor teče", "alarm, motor se ustavlja",
+  "motor se ustavlja v pripravljenost", "motor se ustavlja, ni vode", "motor se ustavlja, digitalni vhod"];
+export function invertechState(code) {
+  return `${code} – ${INVERTECH_STATES[code] ?? "neznano stanje"}`;
+}

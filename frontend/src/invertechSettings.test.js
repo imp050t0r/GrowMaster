@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {invertechForm, invertechPayload, waveshareCForm, applyGatewayToInvertech} from "./invertechSettings.js";
+import {invertechForm, invertechPayload, waveshareCForm, applyGatewayToInvertech, invertechState} from "./invertechSettings.js";
 
 const config = {enabled: true, commissioned: true, executor_topology: "garden_local_ha", gateway_host: "192.168.10.20", gateway_port: 502,
   transport: "rtuovertcp", slave: 1, pump_enable_entity: "switch.pump", safety_ready_entity: "binary_sensor.safety",
@@ -101,4 +101,10 @@ test("home HA topology remains unverified and is never silently confirmed", () =
   const payload = invertechPayload(preset);
   assert.equal(payload.enabled, false);
   assert.equal(payload.executor_topology, "unverified");
+});
+
+test("state codes are described according to the Modbus manual", () => {
+  assert.equal(invertechState(6), "6 – motor teče");
+  assert.equal(invertechState(5), "5 – izključen, motor se ustavlja");
+  assert.equal(invertechState(11), "11 – neznano stanje");
 });

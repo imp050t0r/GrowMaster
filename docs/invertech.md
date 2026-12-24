@@ -49,7 +49,7 @@ both alarm words. Measurements older than 20 seconds, future timestamps,
 missing values, nonintegers and out-of-range values are rejected.
 
 P024 OFF is necessary but not sufficient: pressure writes while inverter OFF
-still wear EEPROM. Setpoint writes therefore require ON status 2, 4 or 5,
+still wear EEPROM. Setpoint writes therefore require ON status 2 or 4 (motor stopped),
 fresh P024 OFF and no alarm. Other states are conservatively blocked.
 Setpoints are written only when changed and acknowledged through fresh 5153.
 Units must be commissioned as bar. Inverter startup, input function and polarity
@@ -333,3 +333,30 @@ on-site fault-injection commissioning. Site-local verification
 must include loss of WAN/Tailscale, OpenWrt power, local controller
 failure, valve state feedback and pump run-on. Until then keep
 `executor_topology: unverified` and never enable pump execution.
+
+
+## Operating states corrected against manual V5.0 (2026-12-24)
+
+NASTEC Modbus manual V5.0 (22/02/2026), section 12.3, defines register 5161 as:
+
+| State | Inverter / motor | Watchdog | Start and pressure write |
+|---:|---|---|---|
+| 0, 1 | OFF / stopped (1 = alarm) | abort | blocked |
+| 2 | ON / stopped, standby | allowed | allowed |
+| 3 | ON / stopped, no water | abort | blocked |
+| 4 | ON / stopped, digital input active | allowed | allowed |
+| 5 | OFF / ramp down after stop command | abort | blocked |
+| 6 | ON / running | allowed | blocked |
+| 7 | disabled / ramp down, alarm | abort | blocked |
+| 8 | ON / ramp down to standby | allowed | blocked |
+| 9 | ON / ramp down, no water | abort | blocked |
+| 10 | ON / ramp down, digital input active | only with pump permission OFF | blocked |
+
+Earlier packages allowed 2, 4 and 5 only. They would have aborted a normal run at
+state 6 and latched a fault during a normal stop at state 10. State 10 with pump
+permission still ON means the wired chain opened independently, so it aborts.
+
+Executor version is now 3: an older Home Assistant package blocks dispatch and
+heartbeat renewal until it is regenerated and reinstalled. The states have not
+been observed on the actual inverter; compare 5161 with its display while stopped,
+running and stopping during supervised commissioning.

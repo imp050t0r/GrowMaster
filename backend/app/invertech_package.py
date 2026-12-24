@@ -1,5 +1,5 @@
 """Generate a site-specific HA package (JSON is valid YAML), disabled on startup."""
-from app.invertech import REGISTERS, fingerprint
+from app.invertech import INHIBIT_RAMP_DOWN_STATE, REGISTERS, RUNNING_STATES, WRITABLE_STATES, fingerprint
 
 
 def ha_package(config):
@@ -21,7 +21,14 @@ def ha_package(config):
     names += ["binary_sensor.growmaster_invertech_eeprom", config.safety_ready_entity]
     names += [s.running_entity for s in config.stations.values()]
     # Evaluate inside each local watchdog pass, not through a cached template sensor.
-    health = """{% set ns = namespace(ok=true) %}
+    state = "states('sensor.growmaster_invertech_5161')"
+    ready_state = f"{state} in {[str(s) for s in WRITABLE_STATES]}"
+    # Ramp-down by digital input is normal only once permission has been removed.
+    # With permission still on it means the wired chain tripped: abort and latch.
+    running_state = (f"({state} in {[str(s) for s in RUNNING_STATES]} or ({state} == '{INHIBIT_RAMP_DOWN_STATE}' "
+                     f"and is_state('{config.pump_enable_entity}','off')))")
+    def health_with(state_condition):
+        return """{% set ns = namespace(ok=true) %}
 {% for id in """ + repr(names) + """ %}
 {% set e = states[id] %}
 {% if e is undefined or e is none or e.state in ['unknown','unavailable'] or
@@ -31,12 +38,13 @@ def ha_package(config):
 and is_state('""" + config.safety_ready_entity + """','on')
 and is_state('input_boolean.growmaster_invertech_fault','off')
 and 0 <= as_timestamp(now()) - as_timestamp(states('input_datetime.growmaster_invertech_heartbeat'),0) <= 30
-and states('sensor.growmaster_invertech_5161') in ['2','4','5']
+and """ + state_condition + """
 and states('sensor.growmaster_invertech_5162') == '0'
 and states('sensor.growmaster_invertech_5213') == '0'
 and 0 <= states('sensor.growmaster_invertech_5152')|float(-1) <= """ + str(round(config.max_pressure_bar * 10)) + """
 and 0 <= states('sensor.growmaster_invertech_5155')|float(-1) <= 2680
 and 0 <= states('sensor.growmaster_invertech_5156')|float(-1) <= 9999 }}"""
+    health, ready = health_with(running_state), health_with(ready_state)
     running = [s.running_entity for s in config.stations.values()]
     any_running = "{{ expand(" + repr(running) + ") | selectattr('state','eq','on') | list | count > 0 }}"
     idle = "{{ expand(" + repr(running) + ") | selectattr('state','eq','off') | list | count == " + str(len(running)) + " }}"
@@ -62,19 +70,19 @@ and 0 <= states('sensor.growmaster_invertech_5156')|float(-1) <= 9999 }}"""
     sequence = [
         {"variables": {"limits": limits}},
         condition("{{ station in limits and run_seconds is integer and 30 <= run_seconds <= limits[station].seconds and pressure_raw is integer and 0 < pressure_raw <= limits[station].pressure and 0 < expires_at|float(0) - as_timestamp(now()) <= 15 }}"),
-        condition(health), condition(idle), condition(stopped),
+        condition(ready), condition(idle), condition(stopped),
         condition("{{ is_state('script.growmaster_invertech_stop','off') and is_state('script.growmaster_invertech_abort','off') }}"),
         {"variables": {"requested_at": "{{ as_timestamp(now()) }}"}},
         {"if": [condition("{{ states('sensor.growmaster_invertech_5153')|int(-1) != pressure_raw }}")],
          "then": [call("modbus.write_register", data={"hub": "growmaster_invertech", "slave": config.slave,
                                                         "address": 1051, "value": "{{ pressure_raw }}"}),
                   wait("{{ states('sensor.growmaster_invertech_5153')|int(-1) == pressure_raw and as_timestamp(states.sensor.growmaster_invertech_5153.last_reported,0) > requested_at|float }}")]},
-        condition(health),
+        condition(ready),
         # The controller itself bounds valve runtime if HA or its LAN disappears.
         {"variables": {"opened_at": "{{ as_timestamp(now()) }}"}},
         call("opensprinkler.run_station", "{{ station }}", {"run_seconds": "{{ run_seconds }}", "queue_option": "preempt"}),
         wait("{{ is_state(limits[station].running,'on') and as_timestamp(states[limits[station].running].last_reported,0) >= opened_at|float }}", 10),
-        condition(health),
+        condition(ready),
         condition("{{ opened_at|float + run_seconds - as_timestamp(now()) > 15 }}"),
         call("switch.turn_on", config.pump_enable_entity),
         wait("{{ is_state('" + config.pump_enable_entity + "','on') }}", 5),

@@ -87,9 +87,17 @@ REGISTERS = {
 }
 
 
+# Operating states, register 5161 (NASTEC Modbus manual V5.0, section 12.3).
+# Pressure may be written only while the inverter is ON and the motor is stopped.
+# State 5 is "inverter OFF, ramp down after a stop command", so it is not writable.
+WRITABLE_STATES = (2, 4)  # Standby; stopped by digital input.
+RUNNING_STATES = (2, 4, 6, 8)  # Also running and ramp-down to standby.
+INHIBIT_RAMP_DOWN_STATE = 10  # Expected only after pump permission was removed.
+
+
 def fingerprint(config):
     settings = config.model_dump(exclude={"enabled", "commissioned"})
-    settings["executor_version"] = 2  # Manual bounded pressure requires a matching local package.
+    settings["executor_version"] = 3  # Corrected operating states require a matching local package.
     return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
 
 
@@ -128,7 +136,7 @@ def telemetry(states, now=None):
     if not fresh(eeprom, now) or eeprom["state"] not in ("on", "off"):
         raise ValueError("P024 ni sveže potrjen.")
     result["eeprom_off"] = eeprom["state"] == "off"
-    result["ram_write_allowed"] = result["eeprom_off"] and raw[5161] in (2, 4, 5) and result["alarm_bits"] == 0
+    result["ram_write_allowed"] = result["eeprom_off"] and raw[5161] in WRITABLE_STATES and result["alarm_bits"] == 0
     return result
 
 
