@@ -2,7 +2,7 @@
 from datetime import date, timedelta
 
 from app.dynamic_dtm import predict
-from app.planting_advisor import NOT_BED_CROP_FAMILIES, families_by_year, is_leaf_cut, last_growing_day, picking_days, repeated_harvest, rotation_families, rotation_years, same_season_families, score_candidate, variety_seasonal_assessment
+from app.planting_advisor import NOT_BED_CROP_FAMILIES, climate_fit, families_by_year, has_seed, is_leaf_cut, last_growing_day, picking_days, repeated_harvest, rotation_families, rotation_years, same_season_families, score_candidate, variety_seasonal_assessment
 from app.south_asian_market import apply_market
 from app.succession import field_start, release_estimate
 from app.production_irrigation import irrigation_conflict, proposal_record
@@ -74,7 +74,7 @@ def _candidate(bed, crop, variety, plans, history, start, end, today, market=Non
             "predicted_harvest_end": prediction["predicted_harvest_end"],
             "occupied_until": candidate_end.isoformat(),
             "dynamic_dtm_days": prediction["dynamic_dtm_days"], "confidence": prediction["confidence"],
-            "expected_yield_kg": None, **result}
+            "expected_yield_kg": None, "_climate_fit": climate_fit(variety, field_date.month), **result}
 
 
 def _resowings(candidate, bed, variety, plans, end):
@@ -93,7 +93,7 @@ def _resowings(candidate, bed, variety, plans, end):
     return rows
 
 
-def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *, today=None, irrigation=None, market=None):
+def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *, today=None, irrigation=None, market=None, stocked=frozenset()):
     today = today or date.today()
     active_beds = {p.bed_id for p in plantings if p.status == "active"}
     proposals, skipped, counts = [], [], {}
@@ -116,6 +116,7 @@ def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *,
                 except (OverflowError, TypeError, ValueError):
                     candidate = None
                 if candidate:
+                    candidate["_no_seed"] = not has_seed(crop, variety, stocked)
                     conflict = irrigation_conflict(candidate, irrigation_peers, irrigation, today)
                     if conflict:
                         irrigation_reasons.append(conflict)
@@ -124,8 +125,9 @@ def production_proposals(beds, crops, plans, plantings, start, end, max_beds, *,
         if not candidates:
             skipped.append({"bed_id": bed.id, "bed": bed.name, "reason": " ".join(dict.fromkeys(irrigation_reasons)) if irrigation_reasons else "Ni ustreznega predloga po kolobarju ali podatkih; svojo izbiro lahko vedno načrtuješ ali poseješ ročno. Preveri kolobar, prosto obdobje, sezono, način vzgoje in podatke sorte. Večkratno pobiranje ni samodejno razporejeno."})
             continue
-        candidates.sort(key=lambda c: (counts.get(c["crop_id"], 0), -c["score"], c["sowing_date"], c["crop_id"], c["variety_id"]))
+        candidates.sort(key=lambda c: (counts.get(c["crop_id"], 0), -c["score"], c["sowing_date"], c["crop_id"], c["_no_seed"], -c["_climate_fit"], c["variety_id"]))
         chosen = candidates[0]
+        chosen.pop("_no_seed"); chosen.pop("_climate_fit")
         variety = next(v for c in crops if c.id == chosen["crop_id"] for v in c.varieties if v.id == chosen["variety_id"])
         chosen["resowings"] = (_resowings(chosen, bed, variety, bed_plans, end)
                                if is_leaf_cut(variety) and not chosen["transplant_date"]

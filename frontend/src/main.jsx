@@ -12,6 +12,8 @@ import { SmartSeedPlanner } from "./SmartSeedPlanner";
 import { FertilizationPlanner } from "./FertilizationPlanner";
 import { IrrigationPlanner } from "./IrrigationPlanner";
 import { ProductionPlanner } from "./ProductionPlanner";
+import { SeasonalVarieties } from "./SeasonalVarieties";
+import { rememberPicks, suggestedVariety } from "./varietyPicks";
 import { HarvestForecast } from "./HarvestForecast";
 import { WorkloadForecast } from "./WorkloadForecast";
 import { DtmLearning } from "./DtmLearning";
@@ -487,13 +489,20 @@ function App() {
     setError("");
   }
 
+  useEffect(() => {
+    if (!crops.length) return;
+    for (const location of ["outdoor", "protected"]) {
+      apiRequest(`/api/planning/seasonal-varieties?location=${location}`).then(rememberPicks).catch(() => {});
+    }
+  }, [crops]);
+
   function changeCrop(event) {
     const cropId = event.target.value;
     const crop = crops.find((item) => String(item.id) === String(cropId));
     setPlantingForm((current) => ({
       ...current,
       crop_id: cropId,
-      variety_id: crop?.varieties[0]?.id || "",
+      variety_id: suggestedVariety(crop, current.sowing_date, beds.find((bed) => String(bed.id) === String(current.bed_id))?.location || "outdoor")?.id || "",
     }));
     setRotationWarning(null);
     setPlantingSuggestions(null);
@@ -1155,7 +1164,7 @@ function App() {
   function changePlanCrop(event) {
     const cropId = event.target.value;
     const crop = crops.find((item) => String(item.id) === String(cropId));
-    setPlanForm({ ...planForm, crop_id: cropId, variety_id: crop?.varieties[0]?.id || "" });
+    setPlanForm({ ...planForm, crop_id: cropId, variety_id: suggestedVariety(crop, planForm.transplant_date || planForm.sowing_date, beds.find((bed) => String(bed.id) === String(planForm.bed_id))?.location || "outdoor")?.id || "" });
   }
 
   async function createPlan(event) {
@@ -2314,7 +2323,7 @@ function GredicnikView({ crops, beds, savePlan }) {
 
   function changeCrop(cropId) {
     const crop = crops.find((item) => String(item.id) === String(cropId));
-    const variety = crop?.varieties[0];
+    const variety = suggestedVariety(crop, form.sowing_date, form.environment);
     const harvestType = crop?.category === "Baby leaf" ? "baby_leaf" : harvestOptions(variety)[0]?.value || "full_size";
     const propagationMethod = propagationOptions(variety, harvestType)[0]?.value || variety?.planting_method || "direct";
     const mode = ["baby_leaf", "cut_and_regrow"].includes(harvestType) ? "baby6" : "standard";
@@ -2459,7 +2468,15 @@ function PlanningView({ crops, beds, plans, calendar, forecast, form, setForm, s
       resow_after_harvest:Boolean(proposal.resowings?.length),notes:"Predlog lokalnega Production Plannerja; pred shranjevanjem preveri pogoje pridelave, seme in razpoložljivo delo."});
     document.getElementById("production-plan-form")?.scrollIntoView({behavior:"smooth",block:"start"});
   }
+  function chooseSeasonVariety(row, variety) {
+    const year = Number(today.slice(0, 4));
+    const days = [year, year + 1].flatMap((y) => variety.months.map((month) => `${y}-${String(month).padStart(2, "0")}-15`));
+    const sowing = days.find((day) => day > today);
+    setForm({ ...form, crop_id: String(row.crop_id), variety_id: String(variety.variety_id), sowing_date: sowing, transplant_date: "" });
+    document.getElementById("production-plan-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
   return <>
+    <SeasonalVarieties crops={crops} onChoose={chooseSeasonVariety} />
     <ProductionPlanner crops={crops} plans={plans} start={start} end={end} setStart={setStart} setEnd={setEnd} onChoose={chooseProductionProposal} />
     <section className="panel"><div className="section-heading"><div><p className="eyebrow">Sezonski načrt</p><h2>Načrtuj setev ali serijo</h2></div></div>
       <form id="production-plan-form" className="planning-form" onSubmit={createPlan}>

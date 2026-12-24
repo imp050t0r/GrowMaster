@@ -167,14 +167,64 @@ def variety_seasonal_assessment(crop, variety, field_date: date, location: str |
     return -60, "Termin je zunaj koledarja sorte.", "Sorta v tem mesecu ni predvidena za setev ali saditev."
 
 
-def best_variety(crop, field_date: date, maturity, location: str | None = None):
-    """Best in-season cultivar, then the fastest; None when none fits the month."""
+_TOLERANCE = {"nizka": 0, "srednja": 1, "visoka": 2}
+
+
+def climate_fit(variety, month: int) -> int:
+    """0 to 2: the cultivar's heat tolerance in summer or cold tolerance in the cool months."""
+    if month in (6, 7, 8):
+        return _TOLERANCE.get(getattr(variety, "heat_tolerance", None), 1)
+    if month in (10, 11, 12, 1, 2, 3):
+        return _TOLERANCE.get(getattr(variety, "cold_tolerance", None), 1)
+    return 0
+
+
+def has_seed(crop, variety, stocked) -> bool:
+    return (crop.name.casefold(), variety.name.casefold()) in stocked
+
+
+def best_variety(crop, field_date: date, maturity, location: str | None = None, stocked=frozenset()):
+    """In-season cultivar with seed on hand, then climate fit, then speed; None when none fits."""
     if crop.family in NOT_BED_CROP_FAMILIES:
         return None
-    options = [(-variety_seasonal_assessment(crop, v, field_date, location)[0], maturity(v, field_date), v.name, v.id, v)
+    options = [(-variety_seasonal_assessment(crop, v, field_date, location)[0], not has_seed(crop, v, stocked),
+                -climate_fit(v, field_date.month), maturity(v, field_date), v.name, v.id, v)
                for v in crop.varieties]
     options = [item for item in options if item[0] < 60]
-    return min(options, key=lambda item: item[:4])[4] if options else None
+    return min(options, key=lambda item: item[:6])[6] if options else None
+
+
+SEASONS = (("spring", "Pomlad", (3, 4, 5)), ("summer", "Poletje", (6, 7, 8)), ("autumn", "Jesen", (9, 10, 11)))
+
+
+def season_varieties(crop, months, maturity, location: str | None = "outdoor", stocked=frozenset(), limit: int = 3) -> list[dict]:
+    """Cultivars that may enter the bed in these months, best first.
+
+    Order: seed on hand, months covered, climate fit, speed. Months that only suit
+    the crop with a warning do not count, so nothing is offered out of season.
+    """
+    if crop.family in NOT_BED_CROP_FAMILIES:
+        return []
+    rows = []
+    for variety in crop.varieties:
+        fitting = [month for month in months
+                   if variety_seasonal_assessment(crop, variety, date(2027, month, 15), location)[0] > 0]
+        if not fitting:
+            continue
+        fit = sum(climate_fit(variety, month) for month in fitting) / len(fitting)
+        days = maturity(variety, date(2027, fitting[0], 15))
+        seed = has_seed(crop, variety, stocked)
+        reasons = []
+        if seed:
+            reasons.append("seme je v zalogi")
+        if months == (6, 7, 8) and variety.heat_tolerance == "visoka":
+            reasons.append("dobro prenaša vročino")
+        elif months != (6, 7, 8) and variety.cold_tolerance == "visoka":
+            reasons.append("dobro prenaša mraz")
+        rows.append(((not seed, -len(fitting), -fit, days, variety.name), {
+            "variety_id": variety.id, "variety": variety.name, "months": fitting,
+            "maturity_days": days, "in_stock": seed, "reasons": reasons}))
+    return [row for _, row in sorted(rows, key=lambda item: item[0])[:limit]]
 
 
 def seasonal_assessment(

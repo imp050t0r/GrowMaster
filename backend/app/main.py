@@ -178,6 +178,7 @@ from app.schemas import (
     WorkerCreate,
 )
 from app.seed import DEMO_FARM_NAME, seed_database
+from app.seed_inventory_service import stocked_varieties
 from app.harvest_profiles import default_harvest_profile
 from app.invoice_pdf import build_invoice_pdf
 
@@ -1384,10 +1385,11 @@ def planting_suggestions(
     used_crops: set[int] = set()
     used_families: set[str] = set()
     planting_ideas: list[dict] = []
+    stocked = stocked_varieties()
     for bed in empty_beds[:12]:
         candidates: list[dict] = []
         for crop in all_crops:
-            variety = best_variety(crop, payload.sowing_date, maturity_days_for_date, bed.location)
+            variety = best_variety(crop, payload.sowing_date, maturity_days_for_date, bed.location, stocked)
             if variety is None:
                 continue
             candidate = candidate_for(bed, crop, variety)
