@@ -55,7 +55,7 @@ def test_invalid_registers_rejected(register, value):
         decode(raw)
 
 
-@pytest.mark.parametrize("state,allowed", [(0, False), (1, False), (2, True), (3, False), (4, True), (5, True), (6, False), (10, False)])
+@pytest.mark.parametrize("state,allowed", [(0, False), (1, False), (2, True), (3, False), (4, True), (5, False), (6, False), (7, False), (8, False), (9, False), (10, False)])
 def test_ram_writes_require_inverter_on_without_fault(config, state, allowed):
     now = datetime.now(timezone.utc)
     states = ha_states(config, now)

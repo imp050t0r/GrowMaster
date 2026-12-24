@@ -50,7 +50,10 @@ def test_all_generated_expressions_parse(config, context):
 @pytest.mark.parametrize("entity,value", [
     ("sensor.growmaster_invertech_5161", "0"),
     ("sensor.growmaster_invertech_5161", "3"),
-    ("sensor.growmaster_invertech_5161", "10"),
+    ("sensor.growmaster_invertech_5161", "1"),
+    ("sensor.growmaster_invertech_5161", "5"),
+    ("sensor.growmaster_invertech_5161", "7"),
+    ("sensor.growmaster_invertech_5161", "9"),
     ("sensor.growmaster_invertech_5162", "4096"),
     ("sensor.growmaster_invertech_5213", "1"),
     ("sensor.growmaster_invertech_5152", "31"),
@@ -65,6 +68,49 @@ def test_local_faults_revoke_permission(config, context, entity, value):
     assert template.render() is True
     states[entity].state = value
     assert template.render() is False
+
+
+@pytest.mark.parametrize("state", ["2", "4", "6", "8"])
+@pytest.mark.parametrize("permission", ["on", "off"])
+def test_normal_operation_does_not_trip_watchdog(config, context, state, permission):
+    _, states, env = context
+    states["sensor.growmaster_invertech_5161"].state = state
+    states[config.pump_enable_entity].state = permission
+    assert env.from_string(health(config)).render() is True
+
+
+def test_digital_input_ramp_down_is_normal_only_after_permission_removed(config, context):
+    _, states, env = context
+    template = env.from_string(health(config))
+    states["sensor.growmaster_invertech_5161"].state = "10"
+    assert template.render() is True
+    states[config.pump_enable_entity].state = "on"
+    assert template.render() is False
+
+
+def test_full_run_and_stop_cycle_keeps_watchdog_satisfied(config, context):
+    _, states, env = context
+    checks = [env.from_string(c["value_template"])
+              for c in ha_package(config)["automation"][0]["actions"][0]["if"]]
+    states["script.growmaster_invertech_run"].state = "on"
+    states["binary_sensor.bed_1_running"].state = "on"
+    for permission, state, frequency in [("off", "4", "0"), ("on", "4", "0"), ("on", "6", "450"),
+            ("on", "8", "200"), ("on", "2", "0"), ("on", "6", "450"), ("off", "6", "450"),
+            ("off", "10", "200"), ("off", "4", "0")]:
+        states[config.pump_enable_entity].state = permission
+        states["sensor.growmaster_invertech_5161"].state = state
+        states["sensor.growmaster_invertech_5156"].state = frequency
+        assert all(t.render() for t in checks), (permission, state)
+
+
+@pytest.mark.parametrize("state,allowed", [("2", True), ("4", True), ("5", False), ("6", False), ("8", False), ("10", False)])
+def test_start_and_pressure_write_require_stopped_inverter(config, context, state, allowed):
+    _, states, env = context
+    steps = ha_package(config)["script"]["growmaster_invertech_run"]["sequence"]
+    ready = [s["value_template"] for s in steps if "growmaster_invertech_heartbeat" in s.get("value_template", "")]
+    assert len(ready) == 3  # Before the write, before the valve, before pump permission.
+    states["sensor.growmaster_invertech_5161"].state = state
+    assert [env.from_string(t).render() for t in ready] == [allowed] * 3
 
 
 @pytest.mark.parametrize("offset", [-31, 1])
