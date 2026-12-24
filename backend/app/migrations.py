@@ -281,6 +281,12 @@ def add_bed_location_and_past_crops(connection: Connection) -> None:
     app.models.BedPastCrop.__table__.create(bind=connection, checkfirst=True)
 
 
+def add_farm_target_market(connection: Connection) -> None:
+    """Optional target customers; suggestions stay unchanged until one is chosen."""
+    if "target_market" not in {column["name"] for column in inspect(connection).get_columns("farms")}:
+        connection.execute(text("ALTER TABLE farms ADD COLUMN target_market VARCHAR(30)"))
+
+
 MIGRATIONS = (
     Migration("0001_current_schema", create_current_schema),
     Migration("0002_authentication", create_authentication_schema),
@@ -305,6 +311,7 @@ MIGRATIONS = (
     Migration("0021_irrigation_station_mappings", add_irrigation_station_mappings),
     Migration("0022_irrigation_smart_mappings", add_irrigation_smart_mappings),
     Migration("0023_bed_location_past_crops", add_bed_location_and_past_crops),
+    Migration("0024_farm_target_market", add_farm_target_market),
 )
 
 
