@@ -867,3 +867,7 @@ label.review-suggestion:has(input:checked) { border-color: #75ad8d; box-shadow: 
 .water-table select { min-width: 150px; }
 label.water-check { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
 label.water-check input { width: auto; }
+.group-beds { grid-column: 1 / -1; min-width: 0; border: 1px solid #dce7df; border-radius: 13px; }
+.group-bed-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.group-bed-list label { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; background: #f8fbf9; border: 1px solid #dce7df; border-radius: 10px; }
+.group-bed-list input { width: auto; margin: 0; }

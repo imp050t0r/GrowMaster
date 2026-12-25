@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class VarietyOut(BaseModel):
@@ -104,6 +104,22 @@ class PlantingCreate(BaseModel):
     bed_id: int
     sowing_date: date
     override_rotation: bool = False
+
+
+class GroupPlantingCreate(BaseModel):
+    """The same crop, variety and sowing date on several independent beds."""
+    crop_id: int
+    variety_id: int
+    bed_ids: list[int] = Field(min_length=1, max_length=144)
+    sowing_date: date
+    override_rotation: bool = False
+
+    @field_validator("bed_ids")
+    @classmethod
+    def unique_beds(cls, value: list[int]) -> list[int]:
+        if len(value) != len(set(value)):
+            raise ValueError("Gredice se ne smejo ponavljati.")
+        return value
 
 
 class PlantingSuggestionRequest(BaseModel):
