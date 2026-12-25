@@ -29,7 +29,7 @@ from app.models import Bed, Crop, Planting, Task, Variety  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 
 
-def test_bed_planting_and_task_workflow() -> None:
+def test_bed_planting_and_task_workflow(monkeypatch) -> None:
     with TestClient(app) as client:
         health = client.get("/api/health")
         assert health.status_code == 200
@@ -630,16 +630,26 @@ def test_bed_planting_and_task_workflow() -> None:
         assert invalid_labor_task.status_code == 422
 
         task = planting_tasks[0]
-        completed = client.post(
-            f"/api/tasks/{task['id']}/complete",
-            json={
-                "duration_minutes": 25,
-                "worker_id": worker_data["id"],
-                "quantity_used": 120,
-                "unit": "L",
-                "notes": "Pregled in zalivanje zaključena.",
-            },
-        )
+
+        class CompletionClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 9, 12, 10, 0)
+
+        # This scenario reports August/September labor. Complete the task in
+        # that period explicitly, rather than relying on its planned due date.
+        with monkeypatch.context() as clock:
+            clock.setattr("app.main.datetime", CompletionClock)
+            completed = client.post(
+                f"/api/tasks/{task['id']}/complete",
+                json={
+                    "duration_minutes": 25,
+                    "worker_id": worker_data["id"],
+                    "quantity_used": 120,
+                    "unit": "L",
+                    "notes": "Pregled in zalivanje zaključena.",
+                },
+            )
         assert completed.status_code == 200
         assert completed.json()["status"] == "completed"
         assert completed.json()["duration_minutes"] == 25

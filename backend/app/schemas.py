@@ -144,6 +144,11 @@ class TaskCreate(BaseModel):
     planting_id: int | None = None
     priority: Literal["low", "normal", "high"] = "normal"
 
+    @field_validator("title", mode="before")
+    @classmethod
+    def strip_title(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
 
 class TaskReviewApply(BaseModel):
     review_date: date

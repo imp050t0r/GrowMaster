@@ -2447,7 +2447,7 @@ def complete_task(task_id: int, payload: TaskComplete, db: Session = Depends(get
                 worker_id=worker.id,
                 bed_id=task.bed_id,
                 planting_id=task.planting_id,
-                work_date=task.due_date,
+                work_date=task.completed_at.date(),
                 duration_minutes=payload.duration_minutes,
                 hourly_rate_eur=worker.hourly_rate_eur,
                 description=task.title,
@@ -7210,19 +7210,33 @@ def average_received_unit_cost(db: Session, supply_item_id: int) -> float | None
             PurchaseOrder,
             PurchaseOrderItem.purchase_order_id == PurchaseOrder.id,
         )
+        .options(selectinload(PurchaseOrderItem.purchase_order))
         .where(
             PurchaseOrder.farm_id == DEFAULT_FARM_ID,
             PurchaseOrder.status == "received",
             PurchaseOrderItem.supply_item_id == supply_item_id,
         )
     ).all()
-    received_quantity = sum(item.quantity for item in received_items)
-    if received_quantity <= 0:
+    from app.supply_valuation import remaining_unit_cost
+
+    supply_item = db.get(SupplyItem, supply_item_id)
+    if supply_item is None:
         return None
-    return round(
-        sum(item.quantity * item.unit_price_eur for item in received_items)
-        / received_quantity,
-        4,
+    usages = db.scalars(
+        select(SupplyUsage).where(SupplyUsage.supply_item_id == supply_item_id)
+    ).all()
+    return remaining_unit_cost(
+        supply_item.stock_quantity,
+        [
+            (
+                item.purchase_order.received_on or item.purchase_order.order_date,
+                item.id,
+                item.quantity,
+                item.unit_price_eur,
+            )
+            for item in received_items
+        ],
+        [(usage.usage_date, usage.id, usage.quantity, usage.unit_cost_eur) for usage in usages],
     )
 
 
@@ -7285,13 +7299,13 @@ def create_supply_usage(
                 f"{supply_item.unit}."
             ),
         )
-    unit_cost_eur = payload.unit_cost_eur or average_received_unit_cost(
-        db, supply_item.id
-    )
+    unit_cost_eur = payload.unit_cost_eur
+    if unit_cost_eur is None:
+        unit_cost_eur = average_received_unit_cost(db, supply_item.id)
     if unit_cost_eur is None:
         raise HTTPException(
             status_code=422,
-            detail="Za material brez prevzete nabave vnesite strošek na enoto.",
+            detail="Cene preostale zaloge ni mogoče zanesljivo določiti. Vnesite strošek na enoto.",
         )
     usage = SupplyUsage(
         farm_id=DEFAULT_FARM_ID,
