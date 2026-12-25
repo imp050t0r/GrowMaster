@@ -24,7 +24,7 @@ from app.past_crops import router as past_crops_router
 from app.fertilization_routes import router as fertilization_router
 
 
-APP_VERSION = "1.25.26"
+APP_VERSION = "1.25.27"
 main_module.APP_VERSION = APP_VERSION
 app = main_module.app
 app.version = APP_VERSION
@@ -50,6 +50,12 @@ ADMIN_WRITE_PATHS = {
 }
 
 
+def requires_admin_license(path: str) -> bool:
+    return path in ADMIN_WRITE_PATHS or (
+        path.startswith("/api/system/backups/") and path.endswith("/restore")
+    )
+
+
 @app.middleware("http")
 async def enforce_growmaster_license(request: Request, call_next):
     path = request.url.path
@@ -59,7 +65,7 @@ async def enforce_growmaster_license(request: Request, call_next):
     current = license_status()
     is_write = request.method not in {"GET", "HEAD", "OPTIONS"}
 
-    if is_write and path in ADMIN_WRITE_PATHS and not current["admin_access"]:
+    if is_write and requires_admin_license(path) and not current["admin_access"]:
         return JSONResponse(
             status_code=status.HTTP_403_FORBIDDEN,
             content={
