@@ -161,6 +161,7 @@ from app.schemas import (
     RetailSaleCreate,
     RetailReturnCreate,
     RefundCreate,
+    GroupPlantingCreate,
     PlantingCreate,
     PlantingSuggestionRequest,
     RotationPreview,
@@ -2231,6 +2232,76 @@ def plant_irrigation_valve_group(
     }
 
 
+def add_planting(db: Session, crop: Crop, variety: Variety, bed: Bed, sowing_date: date, override: bool) -> Planting:
+    """Add one checked planting and its tasks; the caller commits."""
+    planting = Planting(
+        farm_id=DEFAULT_FARM_ID,
+        bed_id=bed.id,
+        crop_id=crop.id,
+        variety_id=variety.id,
+        sowing_date=sowing_date,
+        expected_harvest_date=sowing_date
+        + timedelta(days=maturity_days_for_date(variety, sowing_date)),
+        rotation_override=override,
+        status="active",
+    )
+    store_prediction(planting, variety)
+    bed.status = "growing"
+    db.add(planting)
+    db.flush()
+    planting.crop = crop
+    planting.variety = variety
+    add_automatic_tasks(db, planting, bed)
+    return planting
+
+
+@app.post("/api/plantings/group", status_code=status.HTTP_201_CREATED)
+def create_group_planting(payload: GroupPlantingCreate, db: Session = Depends(get_db)) -> dict:
+    """Sow the same variety on several beds at once: all of them or none.
+
+    Beds stay independent afterwards. A shared valve must be selected whole.
+    """
+    selected = set(payload.bed_ids)
+    selections, blocked, rotation, warnings = [], [], [], []
+    for bed_id in payload.bed_ids:
+        candidate = PlantingCreate(crop_id=payload.crop_id, variety_id=payload.variety_id, bed_id=bed_id,
+                                   sowing_date=payload.sowing_date, override_rotation=payload.override_rotation)
+        crop, variety, bed = resolve_selection(candidate, db)
+        zone_id = db.scalar(select(IrrigationValveBed.zone_id).where(IrrigationValveBed.bed_id == bed_id))
+        if zone_id is not None:
+            members = set(db.scalars(select(IrrigationValveBed.bed_id).where(IrrigationValveBed.zone_id == zone_id)))
+            if not members <= selected:
+                blocked.append(f"Gredica {bed.name} ima skupni ventil; izberi vse gredice tega ventila.")
+                continue
+        preview = rotation_preview(candidate, db)
+        if not preview.allowed:
+            blocked.append(preview.message)
+        elif preview.requires_override:
+            rotation.append(bed.name)
+        season = variety_seasonal_assessment(crop, variety, payload.sowing_date, bed.location)[2]
+        if season and season not in warnings:
+            warnings.append(season)
+        selections.append((crop, variety, bed))
+    if blocked:
+        raise HTTPException(status_code=409, detail={"code": "BEDS_BLOCKED", "message": " ".join(blocked)})
+    if rotation and not payload.override_rotation:
+        raise HTTPException(status_code=409, detail={
+            "code": "ROTATION_WARNING", "beds": rotation,
+            "message": f"Ista družina je bila v zadnjih {rotation_years()} letih že na gredicah: {', '.join(rotation)}. "
+                       "Končna odločitev je tvoja.",
+            "warnings": ["Priporočene so druge gredice ali daljši presledek v kolobarju.", *warnings]})
+    created = []
+    for crop, variety, bed in selections:
+        # Record the override only on beds where the rotation warning really applied.
+        planting = add_planting(db, crop, variety, bed, payload.sowing_date, bed.name in rotation)
+        created.append({"id": planting.id, "bed_id": bed.id, "bed": bed.name})
+    db.commit()
+    names = ", ".join(item["bed"] for item in created)
+    return {"plantings": created,
+            "message": f"{crop.name} {variety.name}: setev je dodana na gredice {names} (skupaj {len(created)})."
+                       + (f" Opozorilo: {' '.join(warnings)}" if warnings else "")}
+
+
 @app.post("/api/plantings", status_code=status.HTTP_201_CREATED)
 def create_planting(payload: PlantingCreate, db: Session = Depends(get_db)) -> dict:
     crop, variety, bed = resolve_selection(payload, db)
@@ -2243,24 +2314,7 @@ def create_planting(payload: PlantingCreate, db: Session = Depends(get_db)) -> d
         raise HTTPException(status_code=409, detail=preview.model_dump())
     season_warning = variety_seasonal_assessment(crop, variety, payload.sowing_date, bed.location)[2]
 
-    planting = Planting(
-        farm_id=DEFAULT_FARM_ID,
-        bed_id=bed.id,
-        crop_id=crop.id,
-        variety_id=variety.id,
-        sowing_date=payload.sowing_date,
-        expected_harvest_date=payload.sowing_date
-        + timedelta(days=maturity_days_for_date(variety, payload.sowing_date)),
-        rotation_override=payload.override_rotation,
-        status="active",
-    )
-    store_prediction(planting, variety)
-    bed.status = "growing"
-    db.add(planting)
-    db.flush()
-    planting.crop = crop
-    planting.variety = variety
-    add_automatic_tasks(db, planting, bed)
+    planting = add_planting(db, crop, variety, bed, payload.sowing_date, payload.override_rotation)
     db.commit()
     db.refresh(planting)
 

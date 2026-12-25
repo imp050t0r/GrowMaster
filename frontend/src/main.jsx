@@ -167,6 +167,8 @@ function App() {
     crop_id: "",
     variety_id: "",
     bed_id: "",
+    group: false,
+    bed_ids: [],
     sowing_date: today,
   });
   const [bedForm, setBedForm] = useState({ name: "", gerk_pid: "", width_m: "0.8", length_m: "15" });
@@ -535,6 +537,7 @@ function App() {
       crop_id: suggestion.crop_id,
       variety_id: suggestion.variety_id,
       bed_id: suggestion.bed_id,
+      group: false,
     }));
     setRotationWarning(null);
     setNotice(
@@ -544,13 +547,17 @@ function App() {
 
   async function savePlanting(overrideRotation = false) {
     clearMessages();
-    const response = await apiFetch("/api/plantings", {
+    if (plantingForm.group && !plantingForm.bed_ids.length) {
+      setError("Označi vsaj eno gredico.");
+      return;
+    }
+    const response = await apiFetch(plantingForm.group ? "/api/plantings/group" : "/api/plantings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         crop_id: Number(plantingForm.crop_id),
         variety_id: Number(plantingForm.variety_id),
-        bed_id: Number(plantingForm.bed_id),
+        ...(plantingForm.group ? { bed_ids: plantingForm.bed_ids } : { bed_id: Number(plantingForm.bed_id) }),
         sowing_date: plantingForm.sowing_date,
         override_rotation: overrideRotation,
       }),
@@ -569,6 +576,7 @@ function App() {
 
     setRotationWarning(null);
     setPlantingSuggestions(null);
+    setPlantingForm((current) => ({ ...current, group: false, bed_ids: [] }));
     setNotice(data.message);
     await loadData();
     setView("beds");
@@ -1682,6 +1690,18 @@ function CropCatalogView({ crops, cropForm, setCropForm, createCrop, varietyForm
   );
 }
 
+function GroupBedPicker({ beds, selected, onChange }) {
+  const free = beds.filter((bed) => bed.status === "empty");
+  const area = free.filter((bed) => selected.includes(bed.id)).reduce((sum, bed) => sum + Number(bed.area_m2), 0);
+  return <fieldset className="group-beds"><legend>Gredice · izbranih {selected.length} · {area.toFixed(1)} m²</legend>
+    {free.length === 0 ? <p>Trenutno ni prostih gredic.</p> : <>
+      <div className="group-bed-list">{free.map((bed) => <label key={bed.id}><input type="checkbox" checked={selected.includes(bed.id)} onChange={(event) => onChange(event.target.checked ? [...selected, bed.id] : selected.filter((id) => id !== bed.id))} /> {bed.name} · {bed.area_m2} m²</label>)}</div>
+      <button type="button" className="secondary-button" onClick={() => onChange(selected.length === free.length ? [] : free.map((bed) => bed.id))}>{selected.length === free.length ? "POČISTI IZBOR" : "IZBERI VSE PROSTE"}</button>
+    </>}
+    <p>Vse izbrane gredice dobijo isto zelenjavo, sorto in datum. Vsaka obdrži svoj ventil in jo pobereš posebej.</p>
+  </fieldset>;
+}
+
 function PlantingView({ crops, beds, plantings, form, setForm, selectedCrop, changeCrop, savePlanting, rotationWarning, setRotationWarning, suggestions, suggestionsLoading, requestSuggestions, applySuggestion, clearSuggestions }) {
   return (
     <>
@@ -1691,10 +1711,11 @@ function PlantingView({ crops, beds, plantings, form, setForm, selectedCrop, cha
           <label>Kultura<select value={form.crop_id} onChange={changeCrop} required>{crops.map((crop) => <option key={crop.id} value={crop.id}>{cropLabel(crop)}</option>)}</select></label>
           <label>Sorta<select value={form.variety_id} onChange={(event) => { setForm({ ...form, variety_id: event.target.value }); clearSuggestions(); }} required>{(selectedCrop?.varieties || []).map((variety) => <option key={variety.id} value={variety.id}>{variety.name} · {maturityDaysForDate(variety, form.sowing_date)} dni ({maturitySeasonForDate(form.sowing_date).label})</option>)}</select></label>
           <label>Datum setve<input type="date" value={form.sowing_date} onChange={(event) => { setForm({ ...form, sowing_date: event.target.value }); clearSuggestions(); }} required /></label>
-          <label>Gredica<select value={form.bed_id} onChange={(event) => { setForm({ ...form, bed_id: event.target.value }); setRotationWarning(null); }} required>{beds.map((bed) => <option key={bed.id} value={bed.id}>{bed.name} · {bed.status === "empty" ? "prazna" : "zasedena"} · {bed.area_m2} m²</option>)}</select></label>
-          <div className="planting-actions"><button className="secondary-button" type="button" onClick={requestSuggestions} disabled={suggestionsLoading}>{suggestionsLoading ? "RAČUNAM PREDLOG ..." : "PAMETNI PREDLOG"}</button><button className="primary-button" type="submit">DODAJ SETEV</button></div>
+          <label>Kam seješ<select value={form.group ? "group" : "one"} onChange={(event) => { setForm({ ...form, group: event.target.value === "group" }); setRotationWarning(null); }}><option value="one">Na eno gredico</option><option value="group">Na več gredic hkrati</option></select></label>
+          {form.group ? <GroupBedPicker beds={beds} selected={form.bed_ids} onChange={(bed_ids) => { setForm({ ...form, bed_ids }); setRotationWarning(null); }} /> : <label>Gredica<select value={form.bed_id} onChange={(event) => { setForm({ ...form, bed_id: event.target.value }); setRotationWarning(null); }} required>{beds.map((bed) => <option key={bed.id} value={bed.id}>{bed.name} · {bed.status === "empty" ? "prazna" : "zasedena"} · {bed.area_m2} m²</option>)}</select></label>}
+          <div className="planting-actions"><button className="secondary-button" type="button" onClick={requestSuggestions} disabled={suggestionsLoading}>{suggestionsLoading ? "RAČUNAM PREDLOG ..." : "PAMETNI PREDLOG"}</button><button className="primary-button" type="submit">{form.group ? `POSEJ NA IZBRANE (${form.bed_ids.length})` : "DODAJ SETEV"}</button></div>
         </form>
-        {rotationWarning && <div className="rotation-warning"><strong>Opozorilo kolobarja</strong><p>{rotationWarning.message}</p><p>{rotationWarning.warnings?.[0]}</p><div className="warning-actions"><button type="button" onClick={() => setRotationWarning(null)}>IZBERI DRUGO GREDICO</button><button type="button" className="danger-button" onClick={() => savePlanting(true)}>VSEENO POSEJ</button></div></div>}
+        {rotationWarning && <div className="rotation-warning"><strong>Opozorilo kolobarja</strong><p>{rotationWarning.message}</p><p>{rotationWarning.warnings?.[0]}</p><div className="warning-actions"><button type="button" onClick={() => setRotationWarning(null)}>{form.group ? "SPREMENI IZBOR" : "IZBERI DRUGO GREDICO"}</button><button type="button" className="danger-button" onClick={() => savePlanting(true)}>VSEENO POSEJ</button></div></div>}
       </section>
       {suggestions && <PlantingSuggestions suggestions={suggestions} applySuggestion={applySuggestion} />}
       <section className="panel"><div className="section-heading"><div><p className="eyebrow">Aktivni rastni cikli</p><h2>Setve</h2></div><span>{plantings.length} aktivnih</span></div>{plantings.length === 0 ? <p className="empty-state">Prva setev še ni dodana.</p> : <div className="planting-list">{plantings.map((planting) => <article key={planting.id}><strong>{planting.bed} · {planting.crop} {planting.variety}</strong><span>Setev {planting.sowing_date} · žetev približno {planting.expected_harvest_date}</span><NextSowing value={planting.next_sowing} /><DynamicDtm prediction={planting.dynamic_dtm} recordType="plantings" recordId={planting.id} />{planting.rotation_override && <small>Kolobar je uporabnik zavestno preglasil.</small>}</article>)}</div>}</section>
