@@ -107,6 +107,33 @@ def create_backup(label: str | None = None) -> dict:
     return next(item for item in list_backups() if item["name"] == name)
 
 
+def prepare_restore_sql(sql: bytes) -> bytes:
+    """Adjust the session settings that pg_restore writes at the top of its script.
+
+    Newer clients set transaction_timeout, which a PostgreSQL 16 server rejects.
+    A lock limit makes a busy database fail cleanly instead of waiting forever.
+    """
+    header, rest = sql[:4096], sql[4096:]
+    header = header.replace(b"SET transaction_timeout = 0;", b"", 1)
+    header = header.replace(b"SET lock_timeout = 0;", b"SET lock_timeout = '30s';", 1)
+    # Replacing the whole schema also removes tables that are newer than the backup.
+    return b"SET client_min_messages = warning;\nDROP SCHEMA IF EXISTS public CASCADE;\nCREATE SCHEMA public;\n" + header + rest
+
+
+def restore_database(dump: Path, env: dict, db_args: list[str]) -> None:
+    """Replace the database in one transaction; any error leaves it unchanged."""
+    script = dump.with_suffix(".sql")
+    subprocess.run(["pg_restore", "--no-owner", "-f", str(script), str(dump)], env=env, check=True, capture_output=True)
+    script.write_bytes(prepare_restore_sql(script.read_bytes()))
+    env = {**env, "PGOPTIONS": "-c lock_timeout=30s"}
+    result = subprocess.run(
+        ["psql", *db_args, "-X", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-f", str(script)],
+        env=env, capture_output=True,
+    )
+    if result.returncode:
+        raise RuntimeError(result.stderr.decode("utf-8", "replace").strip()[-500:] or "psql error")
+
+
 def restore_backup(name: str) -> dict:
     source = backup_file(name)
     safety = create_backup("before-restore")
@@ -118,7 +145,7 @@ def restore_backup(name: str) -> dict:
         dump = tmp / "database.dump"
         if not dump.exists():
             raise ValueError("Backup nima database.dump.")
-        subprocess.run(["pg_restore", *db_args, "--clean", "--if-exists", "--no-owner", str(dump)], env=env, check=True, capture_output=True)
+        restore_database(dump, env, db_args)
         restored_data = tmp / "data"
         if restored_data.exists():
             root = data_root()

@@ -14,7 +14,6 @@ class BackupRequest(BaseModel):
 
 
 class RestoreRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=180)
     confirm: str = Field(min_length=1, max_length=32)
 
 
@@ -49,12 +48,13 @@ def download(name: str):
         raise HTTPException(status_code=404, detail=str(error)) from error
 
 
-@router.post("/api/system/backups/restore")
-def restore(body: RestoreRequest) -> dict:
+# /api/system/backups/restore belongs to the portable JSON restore in main.py.
+@router.post("/api/system/backups/{name}/restore")
+def restore(name: str, body: RestoreRequest) -> dict:
     if body.confirm != "OBNOVI":
         raise HTTPException(status_code=422, detail="Za obnovitev vpiši OBNOVI.")
     try:
-        return {**restore_backup(body.name), "message": "Backup je obnovljen. Osveži ali ponovno zaženi GrowMaster."}
+        return {**restore_backup(name), "message": "Backup je obnovljen. Ponovno zaženi GrowMaster."}
     except FileNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except Exception as error:
