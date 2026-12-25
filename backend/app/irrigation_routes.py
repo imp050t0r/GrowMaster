@@ -23,6 +23,7 @@ from app.database import SessionLocal, get_db
 from app import invertech
 from app.irrigation_safety_simulator import all_scenarios
 from app.irrigation_local_lease import offline_demo
+from app.irrigation_hydraulics import bed_flow, load_hydraulics
 from app.invertech_package import ha_package as invertech_package
 from app.irrigation_sequence import DELAY_SECONDS, ValveRun, preview_sequence, audit_sequence
 from app.ha_credentials import delete_config as delete_home_assistant_config, read_config as read_stored_home_assistant_config, write_config as write_home_assistant_config
@@ -699,7 +700,17 @@ def automatic_irrigation_tick(db: Session):
     return {"status": "completed", "started": started, "considered": len(actions)}
 
 
+def _record_daily_test_safely():
+    from app.irrigation_hydraulics_routes import record_daily_test
+    try:
+        with SessionLocal() as db:
+            record_daily_test(db)
+    except Exception:
+        logger.exception("Daily irrigation test plan failed.")
+
+
 def _automatic_irrigation_tick_safely():
+    _record_daily_test_safely()
     try:
         with SessionLocal() as db:
             return automatic_irrigation_tick(db)
@@ -884,6 +895,11 @@ def bed_profiles_with_mappings(db):
         result.setdefault(row.bed_id, BedProfile.model_construct(
             mode="smart_irrigation", smart_irrigation_entity=row.sensor_entity,
             opensprinkler_station_entity=stations.get(row.bed_id)))
+    hydraulics = load_hydraulics(db, FARM_ID)
+    for bed_id, profile in result.items():
+        flow, _ = bed_flow(hydraulics, bed_id)
+        if flow is not None:
+            result[bed_id] = profile.model_copy(update={"flow_l_min": flow})
     return result
 
 

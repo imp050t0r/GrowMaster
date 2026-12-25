@@ -857,3 +857,13 @@ label.review-suggestion:has(input:checked) { border-color: #75ad8d; box-shadow: 
   .season-varieties th, .season-varieties td { display: block; padding: 5px 0; border: 0; }
   .season-varieties td::before { content: attr(data-season); display: block; font-size: 0.72rem; font-weight: 800; color: #4b6259; }
 }
+.water-capacity h4 { margin: 20px 0 8px; }
+.water-capacity fieldset { margin: 0 0 12px; border: 1px solid #dce7df; border-radius: 13px; }
+.water-table { overflow-x: auto; margin: 10px 0; }
+.water-table table { width: 100%; border-collapse: collapse; }
+.water-table th, .water-table td { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid #dce7df; }
+.water-table td small { display: block; color: #597267; }
+.water-table input { min-width: 80px; }
+.water-table select { min-width: 150px; }
+label.water-check { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
+label.water-check input { width: auto; }
