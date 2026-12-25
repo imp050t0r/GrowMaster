@@ -2,6 +2,7 @@ import { cropLabel } from "./cropNames";
 import React, {useEffect, useRef, useState} from "react";
 import {IrrigationDailySequence} from "./IrrigationDailySequence";
 import {IrrigationValveGroups} from "./IrrigationValveGroups";
+import {WaterCapacity} from "./WaterCapacity.jsx";
 import {ManualIrrigation} from "./ManualIrrigation.jsx";
 import {InvertechSettings} from "./InvertechSettings.jsx";
 import {apiRequest} from "./platform";
@@ -181,8 +182,9 @@ export function IrrigationPlanner({crops,beds}) {
   return <section className="panel" aria-label="Zalivanje">
     <p className="eyebrow">GrowMaster · nadzor namakanja</p><h2>Zalivanje</h2>
     <nav className="irrigation-navigation" aria-label="Razdelki zalivanja">
-      {[["overview","Pregled"],["automatic","Avtomatsko zalivanje"],["manual","Ročno zalivanje"],["zones","Cone / ventili"],["sensors","WH51 / WS90 / Smart Irrigation"],["invertech","ZDS Invertech / Modbus"],["connections","Povezave / nastavitve"],["history","Zgodovina"]].map(([id,label]) => <button type="button" className="secondary-button" key={id} onClick={() => {const target=document.getElementById(`irrigation-${id}`); if(target?.tagName==="DETAILS")target.open=true; target?.scrollIntoView({behavior:"smooth"});}}>{label}</button>)}
+      {[["overview","Pregled"],["water","Voda, cevi in test"],["automatic","Avtomatsko zalivanje"],["manual","Ročno zalivanje"],["zones","Cone / ventili"],["sensors","WH51 / WS90 / Smart Irrigation"],["invertech","ZDS Invertech / Modbus"],["connections","Povezave / nastavitve"],["history","Zgodovina"]].map(([id,label]) => <button type="button" className="secondary-button" key={id} onClick={() => {const target=document.getElementById(`irrigation-${id}`); if(target?.tagName==="DETAILS")target.open=true; target?.scrollIntoView({behavior:"smooth"});}}>{label}</button>)}
     </nav>
+    <WaterCapacity beds={beds} onSaved={()=>apiRequest("/api/irrigation/profiles").then(setProfiles).catch(e=>setError(e.message))}/>
     <div id="irrigation-zones" className="irrigation-section"/>
     <IrrigationValveGroups crops={crops} beds={beds}/>
     <IrrigationDailySequence day={day.day} beds={beds} profiles={profiles} saved={saved}/>

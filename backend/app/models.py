@@ -105,6 +105,13 @@ class IrrigationSmartMapping(Base):
     sensor_entity: Mapped[str] = mapped_column(String(150))
 
 
+class IrrigationHydraulics(Base):
+    """Pump capacity, pipe types and the pipes on each bed (one record per farm)."""
+    __tablename__ = "irrigation_hydraulics"
+    farm_id: Mapped[int] = mapped_column(ForeignKey("farms.id", ondelete="CASCADE"), primary_key=True)
+    parameters: Mapped[str] = mapped_column(Text)
+
+
 class IrrigationBedProfile(Base):
     __tablename__ = "irrigation_bed_profiles"
     __table_args__ = (UniqueConstraint("farm_id", "bed_id", name="uq_irrigation_bed"),)
