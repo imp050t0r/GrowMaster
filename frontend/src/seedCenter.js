@@ -21,8 +21,6 @@ const tabs = [
 ];
 
 const css = `
-#gm-seed-button{position:fixed;right:18px;bottom:82px;z-index:1190;border:0;border-radius:999px;background:#143c2f;color:#fff;padding:12px 17px;font-weight:800;box-shadow:0 8px 28px #0003;cursor:pointer;transition:.18s transform,.18s box-shadow}
-#gm-seed-button:hover{transform:translateY(-2px);box-shadow:0 11px 30px #0004}
 #gm-seed-center{position:fixed;inset:0;z-index:1300;background:#07110dcc;display:none;align-items:stretch;justify-content:flex-end;backdrop-filter:blur(3px)}
 #gm-seed-center.gm-seed-open{display:flex}
 .gm-seed-shell{width:min(920px,100%);height:100%;overflow:auto;background:#f7f4ec;padding:22px;box-shadow:-12px 0 42px #0005}
@@ -34,19 +32,18 @@ const css = `
 .gm-seed-progress{height:6px;background:#eee9df;border-radius:999px;margin-top:7px;overflow:hidden}.gm-seed-progress>span{display:block;height:100%;background:#143c2f;border-radius:999px}
 .gm-seed-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;background:#fff;padding:14px;border-radius:14px;border:1px solid #ded9cd;margin-bottom:14px}.gm-seed-form h3{grid-column:1/-1;margin:0 0 2px;color:#143c2f}.gm-seed-form label{display:grid;gap:4px;font-size:12px;font-weight:700}.gm-seed-form input,.gm-seed-form select{padding:9px;border:1px solid #c8c3b7;border-radius:8px;background:#fff;min-width:0}.gm-seed-form button,.gm-seed-action{padding:9px 11px;border:0;border-radius:9px;background:#143c2f;color:#fff;font-weight:800;cursor:pointer}.gm-seed-form>button{grid-column:1/-1}.gm-seed-action.secondary{background:#e7e2d6;color:#143c2f}.gm-seed-action:disabled{opacity:.45;cursor:not-allowed}.gm-seed-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:center}.gm-seed-warn,.gm-seed-error,.gm-seed-notice{padding:10px 12px;border-radius:10px;margin:0 0 12px}.gm-seed-warn{background:#fff0ce;color:#705000}.gm-seed-error{background:#ffe1dc;color:#8c2b20}.gm-seed-notice{background:#dff3e6;color:#195d38}.gm-seed-empty{text-align:center;padding:28px 16px;color:#69665f;background:#fff;border:1px dashed #cfc9bd;border-radius:14px}.gm-seed-kicker{font-size:11px;text-transform:uppercase;letter-spacing:.09em;font-weight:900;color:#6b7a72}.gm-seed-section-title{display:flex;justify-content:space-between;align-items:end;gap:10px;margin:18px 0 8px}.gm-seed-section-title h3{margin:0;color:#143c2f}.gm-seed-section-title small{color:#69665f}
 .gm-seed-nav-entry{display:flex!important;align-items:center;gap:8px;width:100%;cursor:pointer}.gm-seed-nav-badge{min-width:20px;height:20px;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:#a53024;color:#fff;font-size:11px;font-weight:900}
-@media(max-width:650px){.gm-seed-shell{padding:14px}.gm-seed-head{top:-14px;padding:14px 0 10px}.gm-seed-form{grid-template-columns:1fr}.gm-seed-row{grid-template-columns:1fr}.gm-seed-actions{justify-content:flex-start}#gm-seed-button{bottom:72px;right:12px}.gm-seed-head h2{font-size:24px}}
+@media(max-width:650px){.gm-seed-shell{padding:14px}.gm-seed-head{top:-14px;padding:14px 0 10px}.gm-seed-form{grid-template-columns:1fr}.gm-seed-row{grid-template-columns:1fr}.gm-seed-actions{justify-content:flex-start}.gm-seed-head h2{font-size:24px}}
 `;
 
 document.head.insertAdjacentHTML("beforeend", `<style>${css}</style>`);
 document.body.insertAdjacentHTML("beforeend", `
-  <button id="gm-seed-button" type="button" aria-label="Odpri Seed Center">🌱 Seme</button>
   <aside id="gm-seed-center" role="dialog" aria-modal="true" aria-label="Seed Center">
     <div class="gm-seed-shell">
       <div class="gm-seed-head">
         <div><span class="gm-seed-kicker">GrowMaster operativa</span><h2>Seed Center</h2><p>Od plana in zaloge do naročila, setve in učenja.</p></div>
         <button class="gm-seed-close" aria-label="Zapri">×</button>
       </div>
-      <div class="gm-seed-toolbar"><input class="gm-seed-filter" type="search" placeholder="Filtriraj kulturo, sorto, lot ali dobavitelja …"><button class="gm-seed-refresh" type="button">OBNOVI</button></div>
+      <div class="gm-seed-toolbar"><input class="gm-seed-filter" type="search" placeholder="Filtriraj kulturo, sorto, lot ali dobavitelja …"><button class="gm-seed-refresh" type="button">OBNOVI</button><button class="gm-seed-refresh gm-seed-buy" type="button">KUPI SEME ONLINE</button></div>
       <div class="gm-seed-tabs"></div>
       <div id="gm-seed-content"></div>
     </div>
@@ -128,42 +125,17 @@ function fail(error) { state.error = error.message || "Zahteva ni uspela."; rend
 function openSeedCenter(tab = state.tab) { state.tab = tab; state.notice = ""; root.classList.add("gm-seed-open"); state.open = true; filterInput.focus(); load(); }
 function closeSeedCenter() { root.classList.remove("gm-seed-open"); state.open = false; }
 
-function injectNavigationEntry() {
-  if (document.querySelector("[data-gm-seed-nav]")) return;
-  const candidates = [...document.querySelectorAll("button")];
-  const purchasing = candidates.find((button) => button.textContent?.includes("Nabava"));
-  if (!purchasing?.parentElement) return;
-  const button = purchasing.cloneNode(true);
-  button.removeAttribute("class");
-  button.className = purchasing.className;
-  button.dataset.gmSeedNav = "1";
-  button.type = "button";
-  button.innerHTML = `<span>🌱</span><span>Seme</span>`;
-  button.addEventListener("click", () => openSeedCenter("forecast"));
-  purchasing.parentElement.insertBefore(button, purchasing.nextSibling);
-  document.getElementById("gm-seed-button").style.display = "none";
-}
-
-const navObserver = new MutationObserver(() => injectNavigationEntry());
-navObserver.observe(document.body, { childList: true, subtree: true });
-window.setTimeout(injectNavigationEntry, 500);
-
-// Lightweight badge: order shortages appear next to the menu/floating entry when available.
+// The "Seme" entry in the menu shows how many varieties must be ordered.
 async function refreshBadge() {
   try {
     const forecast = await apiRequest("/api/seed-inventory/forecast");
-    const count = Number(forecast.summary?.order || 0);
-    const nav = document.querySelector("[data-gm-seed-nav]");
-    if (nav) {
-      nav.querySelector(".gm-seed-nav-badge")?.remove();
-      if (count > 0) nav.insertAdjacentHTML("beforeend", `<span class="gm-seed-nav-badge" title="Potrebno naročilo semena">${count}</span>`);
-    }
+    window.dispatchEvent(new CustomEvent("growmaster:seed-orders", { detail: Number(forecast.summary?.order || 0) }));
   } catch { /* login/API may not be ready yet */ }
 }
 window.setTimeout(refreshBadge, 1600);
 window.addEventListener("focus", refreshBadge);
 
-document.getElementById("gm-seed-button").addEventListener("click", () => openSeedCenter("forecast"));
+document.querySelector(".gm-seed-buy").addEventListener("click", () => window.GrowMasterSeedSearch?.open());
 document.querySelector(".gm-seed-close").addEventListener("click", closeSeedCenter);
 root.addEventListener("click", (event) => { if (event.target === root) closeSeedCenter(); });
 document.addEventListener("keydown", (event) => { if (event.key === "Escape" && state.open) closeSeedCenter(); });

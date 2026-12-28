@@ -1,7 +1,6 @@
 import { apiFetch } from "./platform";
 
 const css = `
-.gm-backup-launch{position:fixed;left:18px;bottom:18px;z-index:9000;border:1px solid #143c2f;background:#fff;color:#143c2f;border-radius:999px;padding:10px 14px;font-weight:800;box-shadow:0 8px 24px rgba(0,0,0,.14);cursor:pointer}
 .gm-backup-backdrop{position:fixed;inset:0;z-index:9999;background:rgba(15,24,20,.5);display:flex;align-items:center;justify-content:center;padding:18px}.gm-backup-modal{width:min(720px,100%);background:#fff;border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,.28)}.gm-backup-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:20px 22px;border-bottom:1px solid #e8e5de}.gm-backup-head h3{margin:0 0 5px}.gm-backup-head p{margin:0;color:#666;font-size:13px;line-height:1.45}.gm-backup-close{border:0;background:transparent;font-size:24px;cursor:pointer}.gm-backup-body{padding:22px}.gm-backup-actions{display:flex;gap:10px;flex-wrap:wrap}.gm-backup-btn{border:1px solid #143c2f;background:#143c2f;color:#fff;border-radius:9px;padding:11px 15px;font-weight:800;cursor:pointer}.gm-backup-btn.secondary{background:#fff;color:#143c2f}.gm-backup-btn.danger{background:#8a2525;border-color:#8a2525}.gm-backup-btn:disabled{opacity:.55;cursor:default}.gm-backup-note{margin:14px 0 0;color:#666;font-size:13px;line-height:1.5}.gm-backup-status{margin-top:16px;padding:12px 14px;border-radius:10px;background:#f7f5ef;color:#333;font-size:13px;line-height:1.45}.gm-backup-status[data-kind="error"]{background:#fff1f1;color:#8a2525}.gm-backup-status[data-kind="success"]{background:#eef8f1;color:#1f6638}.gm-restore-confirm{margin-top:16px;padding:16px;border:1px solid #ead8d8;border-radius:12px;background:#fffafa;line-height:1.45}.gm-restore-confirm strong{display:block;margin-bottom:8px}.gm-restore-file{font-family:monospace;overflow-wrap:anywhere}.gm-restore-meta{margin-top:8px;color:#555;font-size:13px}.gm-restore-confirm input{width:100%;box-sizing:border-box;margin:12px 0;padding:10px;border:1px solid #bbb;border-radius:8px}
 `;
 document.head.insertAdjacentHTML("beforeend", `<style>${css}</style>`);
@@ -185,16 +184,4 @@ function openBackupCenter() {
   });
 }
 
-function install() {
-  if (document.getElementById("gm-backup-launch")) return;
-  const button = document.createElement("button");
-  button.id = "gm-backup-launch";
-  button.className = "gm-backup-launch";
-  button.type = "button";
-  button.textContent = "BACKUP";
-  button.addEventListener("click", openBackupCenter);
-  document.body.appendChild(button);
-}
-
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", install);
-else install();
+window.GrowMasterBackup = { open: openBackupCenter };

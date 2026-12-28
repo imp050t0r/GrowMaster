@@ -1,5 +1,5 @@
 import { cropLabel, marketNames } from "./cropNames";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { GREDICNIK_MODES, getGredicnikSpacing, getGredicnikSpacingOptions } from "./gredicnikSpacing";
@@ -19,6 +19,8 @@ import { WorkloadForecast } from "./WorkloadForecast";
 import { DtmLearning } from "./DtmLearning";
 import { SuccessionReview } from "./SuccessionReview";
 import { BedHistory, PastCrops } from "./BedHistory";
+import { HomeView, TaskShortcut } from "./HomeView";
+import { countLabel, defaultReviewKeys, shortDate, TASK_FORMS } from "./homePlan";
 import {
   apiFetch,
   apiRequest,
@@ -88,6 +90,14 @@ const taskTypeLabels = {
   bed_planning: "Načrt zasaditve",
 };
 
+// These costs are already counted when they are recorded in their own module.
+const COST_ENTRY_HINTS = {
+  labor: "Ur, ki so že vpisane v modulu Delo ali ob zaključku opravila, tukaj ne vnašaj še enkrat.",
+  seed: "Porabe, ki je že vpisana v Nabavi, tukaj ne vnašaj še enkrat.",
+  fertilizer: "Porabe, ki je že vpisana v Nabavi, tukaj ne vnašaj še enkrat.",
+  packaging: "Porabe, ki je že vpisana v Nabavi, tukaj ne vnašaj še enkrat.",
+};
+
 function App() {
   const [serverReady, setServerReady] = useState(!isNativeApp || Boolean(configuredServerUrl()));
   const [online, setOnline] = useState(navigator.onLine);
@@ -102,6 +112,21 @@ function App() {
     return () => window.removeEventListener("hashchange", followLink);
   }, []);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [taskFormOpen, setTaskFormOpen] = useState(false);
+  const [weekEvents, setWeekEvents] = useState([]);
+  const [seedOrders, setSeedOrders] = useState(0);
+  const [license, setLicense] = useState(() => window.GrowMasterLicense || null);
+  useEffect(() => {
+    const updateLicense = () => setLicense(window.GrowMasterLicense);
+    const updateSeedOrders = (event) => setSeedOrders(event.detail);
+    updateLicense();
+    window.addEventListener("growmaster:license-status", updateLicense);
+    window.addEventListener("growmaster:seed-orders", updateSeedOrders);
+    return () => {
+      window.removeEventListener("growmaster:license-status", updateLicense);
+      window.removeEventListener("growmaster:seed-orders", updateSeedOrders);
+    };
+  }, []);
   const [crops, setCrops] = useState([]);
   const [beds, setBeds] = useState([]);
   const [plantings, setPlantings] = useState([]);
@@ -225,7 +250,7 @@ function App() {
   );
 
   async function loadData() {
-    const [cropData, bedData, plantingData, taskData, dashboardData, taskReviewData, harvestData, economicsData, inventoryData, priceData, customerData, orderData, planData, calendarData, forecastData, retailSaleData, salesSettingsData, salesReportData, receivablesData, cashFlowData, dayCloseData, supplierData, supplyItemData, purchaseOrderData, supplyUsageData, workerData, laborData, profitabilityData, farmExpenseData, invoiceData, invoiceProfileData, farmProfileData] = await Promise.all([
+    const [cropData, bedData, plantingData, taskData, dashboardData, taskReviewData, harvestData, economicsData, inventoryData, priceData, customerData, orderData, planData, calendarData, forecastData, retailSaleData, salesSettingsData, salesReportData, receivablesData, cashFlowData, dayCloseData, supplierData, supplyItemData, purchaseOrderData, supplyUsageData, workerData, laborData, profitabilityData, farmExpenseData, invoiceData, invoiceProfileData, farmProfileData, weekData] = await Promise.all([
       apiRequest("/api/crops"),
       apiRequest("/api/beds"),
       apiRequest("/api/plantings"),
@@ -258,6 +283,7 @@ function App() {
       apiRequest("/api/invoices"),
       apiRequest("/api/invoice-profile"),
       apiRequest("/api/farm-profile"),
+      apiRequest(`/api/planning/calendar?start=${today}&end=${inDays(7)}`),
     ]);
     setCrops(cropData);
     setBeds(bedData);
@@ -265,7 +291,8 @@ function App() {
     setTasks(taskData);
     setDashboard(dashboardData);
     setTaskReview(taskReviewData);
-    setSelectedReviewKeys(taskReviewData.suggestions.map((suggestion) => suggestion.key));
+    setSelectedReviewKeys(defaultReviewKeys(taskReviewData.suggestions));
+    setWeekEvents(weekData.events);
     setHarvests(harvestData);
     setEconomics(economicsData);
     setInventory(inventoryData);
@@ -599,6 +626,7 @@ function App() {
       setBedForm({ name: "", gerk_pid: bedForm.gerk_pid, width_m: "0.8", length_m: "15" });
       setNotice(`Gredica ${data.name} je dodana.`);
       await loadData();
+      return true;
     } catch (requestError) {
       setError(requestError.message);
     }
@@ -712,6 +740,7 @@ function App() {
       setTaskForm({ title: "", task_type: "general", due_date: taskDate, bed_id: "", priority: "normal" });
       setNotice(data.message);
       setTaskDate(data.due_date);
+      setTaskFormOpen(false);
       await loadData();
     } catch (requestError) {
       setError(requestError.message);
@@ -1225,32 +1254,73 @@ function App() {
     ["irrigation", "Zalivanje", "♒"],
     ["orders", "Prodaja", "▤"],
   ];
-  const moreNavigation = [
-    ["planting", "Setev", "+"],
-    ["labor", "Delo", "◷"],
-    ["economics", "Žetev €", "€"],
-    ["profitability", "Analitika", "◎"],
-    ["expenses", "Stroški", "−"],
-    ["invoices", "Računi", "R"],
-    ["reports", "Poročila prodaje", "Σ"],
-    ["receivables", "Terjatve", "↔"],
-    ["cashflow", "Denar", "◒"],
-    ["closing", "Zaključek", "✓"],
-    ["purchasing", "Nabava", "↓"],
-    ["gredicnik", "Gredičnik", "▥"],
-    ["planning", "Plan", "◫"],
-    ["crops", "Zelenjava in sorte", "♧"],
-    ["data", "Podatki", "⬇"],
-    ["settings", "Nastavitve", "⚙"],
+  const moreGroups = [
+    ["Pridelava", [
+      ["planning", "Plan", "◫"],
+      ["planting", "Setev", "+"],
+      ["gredicnik", "Gredičnik", "▥"],
+      ["crops", "Zelenjava in sorte", "♧"],
+      ["seed", "Seme", "🌱"],
+      ["economics", "Žetev €", "€"],
+      ["labor", "Delo", "◷"],
+    ]],
+    ["Prodaja", [
+      ["invoices", "Računi", "R"],
+      ["receivables", "Terjatve", "↔"],
+      ["reports", "Poročila prodaje", "Σ"],
+      ["closing", "Zaključek", "✓"],
+    ]],
+    ["Finance", [
+      ["profitability", "Analitika", "◎"],
+      ["expenses", "Stroški", "−"],
+      ["cashflow", "Denar", "◒"],
+      ["purchasing", "Nabava", "↓"],
+    ]],
+    ["Sistem", [
+      ["data", "Podatki", "⬇"],
+      ["settings", "Nastavitve", "⚙"],
+      ["tools", "Orodja", "☰"],
+    ]],
   ];
-  const moreMenuActive = moreNavigation.some(([key]) => key === view);
+  const moreMenuActive = moreGroups.some(([, items]) => items.some(([key]) => key === view));
 
-  function openView(key) {
+  function openView(key, anchor) {
+    setMoreMenuOpen(false);
+    if (key === "seed") { window.GrowMasterSeedCenter?.open("forecast"); return; }
+    if (key === "tools") { window.dispatchEvent(new Event("growmaster:open-tools")); return; }
     setView(key);
     if (key === "irrigation") window.history.replaceState(null, "", "#irrigation");
     else if (irrigationLink()) window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    setMoreMenuOpen(false);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (anchor) window.setTimeout(() => window.document.getElementById(anchor)?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
+    else window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function startTask() {
+    setTaskForm((current) => ({ ...current, due_date: today }));
+    setTaskFormOpen(true);
+    openView("tasks");
+  }
+
+  function finishTask(task) {
+    setTaskDate(today);
+    setCompletionTaskId(task.id);
+    openView("tasks", `task-${task.id}`);
+  }
+
+  // Shortcuts carry the bed or planting along, so it does not have to be chosen again.
+  function planBed(bedId) {
+    const plannedBeds = new Set(plans.filter((plan) => plan.status === "planned").map((plan) => plan.bed_id));
+    const emptyBeds = beds.filter((bed) => bed.status === "empty");
+    const target = bedId || (emptyBeds.find((bed) => !plannedBeds.has(bed.id)) || emptyBeds[0])?.id;
+    if (target) setPlanForm((current) => ({ ...current, bed_id: String(target) }));
+    openView("planning", "production-plan-form");
+  }
+
+  function recordHarvest(plantingId) {
+    const planting = plantings.find((item) => item.id === plantingId);
+    if (!planting) { setError("Ta setev ni več aktivna, zato zanjo ni mogoče vpisati žetve."); return; }
+    setHarvestForm((current) => ({ ...current, planting_id: planting.id, harvest_date: today, finish_planting: Boolean(planting.resow_after_cut) }));
+    openView("economics", "harvest-form");
   }
 
   function changeServer() {
@@ -1278,16 +1348,16 @@ function App() {
     <main className="app-shell">
       <header className="hero">
         <div>
-          <p className="eyebrow">Lokalno upravljanje kmetije</p>
           <h1>🌱 GrowMaster</h1>
-          <p>{farmProfile.farm_name ? `${farmProfile.farm_name} · gredice, setve in dnevno delo.` : "Gredice, setve in dnevno delo na enem mestu."}</p>
+          <p>{farmProfile.farm_name || "Gredice, setve in dnevno delo"}</p>
         </div>
         <div className="account-summary">
           <span className={`connection-pill ${online ? "online" : "offline"}`}>{online ? "● POVEZANO" : "● BREZ POVEZAVE"}</span>
-          <span className="status-pill">{APP_VERSION}</span>
-          <span>Prijavljen: <strong>{auth.display_name}</strong></span>
+          <span className="account-name">{auth.display_name} · {APP_VERSION}</span>
+          {license && <button type="button" className={license.mode === "trial_expired" ? "license-expired" : ""} onClick={() => window.dispatchEvent(new Event("growmaster:open-license"))}>{license.label}</button>}
           {installPrompt && <button type="button" onClick={installWebApp}>NAMESTI APLIKACIJO</button>}
           {isNativeApp && <button type="button" onClick={changeServer}>STREŽNIK</button>}
+          <button type="button" onClick={() => openView("tools")}>☰ ORODJA</button>
           <button type="button" onClick={logout}>ODJAVA</button>
         </div>
       </header>
@@ -1308,13 +1378,16 @@ function App() {
           <button type="button" className="more-menu-backdrop" aria-label="Zapri meni" onClick={() => setMoreMenuOpen(false)} />
           <section className="more-menu" id="more-navigation" aria-label="Vsi moduli">
             <div className="more-menu-heading"><div><p className="eyebrow">Vsi moduli</p><h2>Kam želiš?</h2></div><button type="button" className="icon-button" aria-label="Zapri meni" onClick={() => setMoreMenuOpen(false)}>✕</button></div>
-            <div className="more-menu-grid">
-              {moreNavigation.map(([key, label, icon]) => (
-                <button type="button" key={key} className={view === key ? "active" : ""} onClick={() => openView(key)}>
-                  <span>{icon}</span><strong>{label}</strong>
-                </button>
-              ))}
-            </div>
+            {moreGroups.map(([title, items]) => <div className="more-menu-group" key={title}>
+              <h3>{title}</h3>
+              <div className="more-menu-grid">
+                {items.map(([key, label, icon]) => (
+                  <button type="button" key={key} className={view === key ? "active" : ""} onClick={() => openView(key)}>
+                    <span>{icon}</span><strong>{label}{key === "seed" && seedOrders > 0 && <em className="menu-badge" title="Sorte, za katere je treba naročiti seme">{seedOrders}</em>}</strong>
+                  </button>
+                ))}
+              </div>
+            </div>)}
           </section>
         </>
       )}
@@ -1325,10 +1398,11 @@ function App() {
       {error && <div className="message error">⚠ {error}</div>}
 
       {view === "dashboard" && (
-        <DashboardView dashboard={dashboard} beds={beds} setView={setView}
+        <HomeView today={today} dashboard={dashboard} beds={beds} week={weekEvents}
           taskReview={taskReview} selectedReviewKeys={selectedReviewKeys}
           toggleReviewSuggestion={toggleReviewSuggestion} selectAllReviewSuggestions={selectAllReviewSuggestions}
-          applyTaskReview={applyTaskReview} reviewApplying={reviewApplying} />
+          applyTaskReview={applyTaskReview} reviewApplying={reviewApplying}
+          openView={openView} onAddTask={startTask} onFinishTask={finishTask} onPlan={planBed} onHarvest={recordHarvest} />
       )}
 
       {view === "beds" && (
@@ -1345,6 +1419,9 @@ function App() {
           setBedSizeForm={setBedSizeForm}
           updateBedSize={updateBedSize}
           finishPlanting={finishPlanting}
+          profitability={profitabilityReport}
+          onPlan={planBed}
+          onHarvest={recordHarvest}
           refreshBeds={loadData}
         />
       )}
@@ -1372,6 +1449,11 @@ function App() {
       {view === "tasks" && (
         <TasksView
           tasks={tasks}
+          overdue={taskReview?.overdue_tasks || []}
+          formOpen={taskFormOpen}
+          setFormOpen={setTaskFormOpen}
+          onPlan={planBed}
+          onHarvest={recordHarvest}
           beds={beds}
           workers={workers}
           taskDate={taskDate}
@@ -1479,81 +1561,25 @@ function App() {
   );
 }
 
-function DashboardView({ dashboard, beds, setView, taskReview, selectedReviewKeys, toggleReviewSuggestion, selectAllReviewSuggestions, applyTaskReview, reviewApplying }) {
-  const emptyBeds = beds.filter((bed) => bed.status === "empty").length;
-  const allSuggestionsSelected = Boolean(taskReview?.suggestions.length) && selectedReviewKeys.length === taskReview.suggestions.length;
-  return (
-    <>
-      <section className="metric-grid">
-        <article className="metric-card"><span>Današnja opravila</span><strong>{dashboard?.tasks_total || 0}</strong><small>{dashboard?.tasks_completed || 0} opravljenih</small></article>
-        <article className="metric-card"><span>Aktivne gredice</span><strong>{dashboard?.active_beds || 0}</strong><small>{emptyBeds} praznih</small></article>
-        <article className="metric-card"><span>Naslednja žetev</span><strong>{dashboard?.next_harvest?.bed || "—"}</strong><small>{dashboard?.next_harvest ? `${dashboard.next_harvest.crop} · ${dashboard.next_harvest.expected_harvest_date}` : "Ni aktivnih setev"}</small></article>
-      </section>
-      <section className="panel smart-review-panel">
-        <div className="section-heading smart-review-heading">
-          <div><p className="eyebrow">Samodejno · lokalno</p><h2>Pametni dnevni pregled</h2><p className="muted">GrowMaster pregleda vse gredice in pripravi samo manjkajoča opravila za naslednjih 7 dni.</p></div>
-          <span>{taskReview?.reviewed_beds ?? beds.length} pregledanih gredic</span>
-        </div>
-        {!taskReview ? <p className="empty-state">Pregledujem gredice …</p> : <>
-          <div className="smart-review-metrics">
-            <article><span>Aktivnih</span><strong>{taskReview.active_beds}</strong></article>
-            <article className={taskReview.overdue_count ? "attention" : ""}><span>Zamujenih</span><strong>{taskReview.overdue_count}</strong></article>
-            <article><span>Predlogov</span><strong>{taskReview.suggestion_count}</strong></article>
-          </div>
-          {taskReview.overdue_count > 0 && <div className="review-overdue">
-            <div><strong>Najprej uredi zamujena opravila</strong><span>{taskReview.overdue_count} opravil že čaka na izvedbo.</span></div>
-            <div className="review-overdue-list">{taskReview.overdue_tasks.slice(0, 5).map((task) => <span key={task.id}><b>{task.bed || "Splošno"}</b>{task.title}<time>{task.due_date}</time></span>)}</div>
-            {taskReview.overdue_count > 5 && <small>in še {taskReview.overdue_count - 5} opravil</small>}
-            <button type="button" className="text-button" onClick={() => setView("tasks")}>ODPRI OPRAVILA →</button>
-          </div>}
-          {taskReview.suggestions.length > 0 ? <>
-            <div className="review-actions-top"><span>Izberi predloge, ki jih želiš dodati.</span><button type="button" className="text-button" onClick={selectAllReviewSuggestions}>{allSuggestionsSelected ? "ODZNAČI VSE" : "IZBERI VSE"}</button></div>
-            <div className="review-suggestion-list">
-              {taskReview.suggestions.map((suggestion) => <label className="review-suggestion" key={suggestion.key}>
-                <input type="checkbox" checked={selectedReviewKeys.includes(suggestion.key)} onChange={() => toggleReviewSuggestion(suggestion.key)} />
-                <span className={`priority-dot ${suggestion.priority}`} />
-                <span className="review-suggestion-main"><strong>{suggestion.title}</strong><small>Gredica {suggestion.bed} · {suggestion.stage} · rok {suggestion.due_date}</small><em>{suggestion.reason}</em></span>
-              </label>)}
-            </div>
-            <div className="review-create-row"><small>{selectedReviewKeys.length} izbranih · pred shranjevanjem se predlogi še enkrat preverijo</small><button type="button" className="primary-button" disabled={!selectedReviewKeys.length || reviewApplying} onClick={applyTaskReview}>{reviewApplying ? "USTVARJAM …" : `USTVARI IZBRANA OPRAVILA (${selectedReviewKeys.length})`}</button></div>
-          </> : <div className="review-all-clear"><strong>✓ Za zdaj je vse pokrito.</strong><span>Ni novih predlogov za naslednjih 7 dni.</span></div>}
-          <p className="smart-review-note">{taskReview.note}</p>
-        </>}
-      </section>
-      <section className="panel">
-        <div className="section-heading"><div><p className="eyebrow">Danes</p><h2>Terensko delo</h2></div><button className="text-button" onClick={() => setView("tasks")}>Vsa opravila →</button></div>
-        <div className="task-list compact">
-          {(dashboard?.tasks || []).map((task) => <TaskSummary key={task.id} task={task} />)}
-          {!dashboard?.tasks?.length && <p className="empty-state">Za danes ni opravil.</p>}
-        </div>
-      </section>
-    </>
-  );
-}
-
-function BedsView({ crops, beds, bedForm, setBedForm, createBed, openBed, selectedBed, setSelectedBed, bedSizeForm, setBedSizeForm, updateBedSize, finishPlanting, refreshBeds }) {
+function BedsView({ crops, beds, bedForm, setBedForm, createBed, openBed, selectedBed, setSelectedBed, bedSizeForm, setBedSizeForm, updateBedSize, finishPlanting, refreshBeds, profitability, onPlan, onHarvest }) {
+  const [formOpen, setFormOpen] = useState(false);
+  const detailRef = useRef(null);
+  useEffect(() => { if (selectedBed?.id) detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, [selectedBed?.id]);
+  const results = new Map((profitability.by_bed || []).map((row) => [row.bed_id, row]));
+  const period = profitability.range?.start === yearStart && profitability.range?.end === today ? "Letos" : profitability.range ? `${shortDate(profitability.range.start)} ${profitability.range.start.slice(0, 4)} – ${shortDate(profitability.range.end)} ${profitability.range.end.slice(0, 4)}` : "";
+  const resultText = (row) => `${period}: dobiček ${row.profit_eur.toLocaleString("sl-SI", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} € · žetev ${row.harvested_kg.toLocaleString("sl-SI", { maximumFractionDigits: 1 })} kg`;
   const previewArea = Number(bedSizeForm.width_m) * Number(bedSizeForm.length_m);
   return (
     <>
       <section className="panel">
-        <div className="section-heading"><div><p className="eyebrow">Nova lokacija</p><h2>Dodaj gredico</h2></div></div>
-        <form className="inline-form" onSubmit={createBed}>
+        <div className="section-heading"><div><p className="eyebrow">Stanje na terenu</p><h2>Gredice</h2></div><div className="home-row-actions"><span className="muted">{beds.length} skupaj</span><button type="button" className={formOpen ? "secondary-button" : "primary-button"} aria-expanded={formOpen} onClick={() => setFormOpen(!formOpen)}>{formOpen ? "ZAPRI" : "+ DODAJ"}</button></div></div>
+        {formOpen && <form className="inline-form toggled-form" onSubmit={async (event) => { if (await createBed(event)) setFormOpen(false); }}>
           <label>Ime<input value={bedForm.name} onChange={(event) => setBedForm({ ...bedForm, name: event.target.value })} placeholder="A7" required /></label>
           <label>GERK-PID<input value={bedForm.gerk_pid} onChange={(event) => setBedForm({ ...bedForm, gerk_pid: event.target.value })} placeholder="Po želji" /></label>
           <label>Širina (m)<input type="number" step="0.01" min="0.1" value={bedForm.width_m} onChange={(event) => setBedForm({ ...bedForm, width_m: event.target.value })} required /></label>
           <label>Dolžina (m)<input type="number" step="0.1" min="0.1" value={bedForm.length_m} onChange={(event) => setBedForm({ ...bedForm, length_m: event.target.value })} required /></label>
           <button className="primary-button" type="submit">DODAJ GREDICO</button>
-        </form>
-      </section>
-
-      <section className="panel">
-        <div className="section-heading"><div><p className="eyebrow">EKO evidence</p><h2>Zgodovina posevkov po gredicah</h2></div></div>
-        <p className="muted">Izvoz vključuje vse evidentirane setve, tudi zaključene cikle. Datum zaključka se zapiše ob zaključku cikla; datum spravila je posebej označen kot predviden. Pred oddajo evidence preveri zapise in zahteve svoje kontrolne organizacije.</p>
-        <ProtectedDownloadButton path="/api/eco/rotation.csv" filename="GrowMaster_EKO_kolobar.csv">IZVOZI KOLOBAR CSV</ProtectedDownloadButton>
-      </section>
-
-      <section className="panel">
-        <div className="section-heading"><div><p className="eyebrow">Stanje na terenu</p><h2>Gredice</h2></div><span>{beds.length} skupaj</span></div>
+        </form>}
         <div className="bed-grid">
           {beds.map((bed) => (
             <button className="bed-card" key={bed.id} onClick={() => openBed(bed.id)}>
@@ -1562,17 +1588,21 @@ function BedsView({ crops, beds, bedForm, setBedForm, createBed, openBed, select
               {bed.current_planting ? (
                 <div className="crop-block"><strong>{bed.current_planting.crop} {bed.current_planting.variety}</strong><span>Setev: {bed.current_planting.sowing_date}</span><span>Žetev: približno {bed.current_planting.expected_harvest_date}</span>{bed.current_planting.next_sowing && <span>Nova setev: {bed.current_planting.next_sowing.overdue ? "čaka na žetev" : `približno ${bed.current_planting.next_sowing.date}`}</span>}</div>
               ) : <p className="muted">Pripravljena za novo setev.</p>}
+              {results.has(bed.id) && <small className={results.get(bed.id).profit_eur >= 0 ? "positive" : "negative"}>{resultText(results.get(bed.id))}</small>}
               {bed.has_open_tasks && <small className="task-flag">● odprto opravilo</small>}
             </button>
           ))}
         </div>
       </section>
 
-      <BedHistory beds={beds} crops={crops} onChanged={async () => { await refreshBeds(); if (selectedBed) await openBed(selectedBed.id); }} />
-
       {selectedBed && (
-        <section className="panel bed-detail">
+        <section className="panel bed-detail" ref={detailRef}>
           <div className="section-heading"><div><p className="eyebrow">Podrobnosti gredice</p><h2>{selectedBed.name} · {selectedBed.area_m2} m²</h2></div><button className="icon-button" onClick={() => setSelectedBed(null)}>✕</button></div>
+          <div className="home-row-actions bed-actions">
+            {selectedBed.current_planting && <button type="button" className="primary-button" onClick={() => onHarvest(selectedBed.current_planting.id)}>VPIŠI ŽETEV</button>}
+            <button type="button" className={selectedBed.current_planting ? "secondary-button" : "primary-button"} onClick={() => onPlan(selectedBed.id)}>{selectedBed.current_planting ? "NAČRTUJ NASLEDNJO SETEV" : "NAČRTUJ SETEV"}</button>
+            {results.has(selectedBed.id) && <span className="muted">{resultText(results.get(selectedBed.id))} (brez splošnih stroškov kmetije)</span>}
+          </div>
           <form className="inline-form" onSubmit={async (event) => { event.preventDefault(); try { await apiRequest(`/api/beds/${selectedBed.id}/gerk`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gerk_pid: event.currentTarget.elements.gerk_pid.value }) }); await refreshBeds(); await openBed(selectedBed.id); } catch (error) { window.alert(error.message); } }}>
             <label>GERK-PID<input name="gerk_pid" key={selectedBed.id + ':' + selectedBed.gerk_pid} defaultValue={selectedBed.gerk_pid || ""} placeholder="Vpiši številko GERK" /></label><button className="secondary-button" type="submit">SHRANI GERK</button>
           </form>
@@ -1592,6 +1622,14 @@ function BedsView({ crops, beds, bedForm, setBedForm, createBed, openBed, select
           </div>
         </section>
       )}
+
+      <BedHistory beds={beds} crops={crops} onChanged={async () => { await refreshBeds(); if (selectedBed) await openBed(selectedBed.id); }} />
+
+      <section className="panel">
+        <div className="section-heading"><div><p className="eyebrow">EKO evidence</p><h2>Zgodovina posevkov po gredicah</h2></div></div>
+        <p className="muted">Izvoz vključuje vse evidentirane setve, tudi zaključene cikle. Datum zaključka se zapiše ob zaključku cikla; datum spravila je posebej označen kot predviden. Pred oddajo evidence preveri zapise in zahteve svoje kontrolne organizacije.</p>
+        <ProtectedDownloadButton path="/api/eco/rotation.csv" filename="GrowMaster_EKO_kolobar.csv">IZVOZI KOLOBAR CSV</ProtectedDownloadButton>
+      </section>
     </>
   );
 }
@@ -1741,28 +1779,13 @@ function PlantingSuggestions({ suggestions, applySuggestion }) {
   </section>;
 }
 
-function TasksView({ tasks, beds, workers, taskDate, setTaskDate, taskForm, setTaskForm, createTask, completionTaskId, setCompletionTaskId, completion, setCompletion, completeTask }) {
-  return (
-    <>
-      <section className="panel">
-        <div className="section-heading"><div><p className="eyebrow">Novo delo</p><h2>Dodaj opravilo</h2></div></div>
-        <form className="task-form" onSubmit={createTask}>
-          <label className="wide">Opravilo<input value={taskForm.title} onChange={(event) => setTaskForm({ ...taskForm, title: event.target.value })} placeholder="Npr. zalivanje A1–A6" required /></label>
-          <label>Vrsta<select value={taskForm.task_type} onChange={(event) => setTaskForm({ ...taskForm, task_type: event.target.value })}>{Object.entries(taskTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <label>Datum<input type="date" value={taskForm.due_date} onChange={(event) => setTaskForm({ ...taskForm, due_date: event.target.value })} required /></label>
-          <label>Gredica<select value={taskForm.bed_id} onChange={(event) => setTaskForm({ ...taskForm, bed_id: event.target.value })}><option value="">Vse / brez gredice</option>{beds.map((bed) => <option key={bed.id} value={bed.id}>{bed.name}</option>)}</select></label>
-          <label>Prioriteta<select value={taskForm.priority} onChange={(event) => setTaskForm({ ...taskForm, priority: event.target.value })}><option value="low">Nizka</option><option value="normal">Normalna</option><option value="high">Visoka</option></select></label>
-          <button className="primary-button" type="submit">DODAJ OPRAVILO</button>
-        </form>
-      </section>
-
-      <section className="panel">
-        <div className="section-heading"><div><p className="eyebrow">Dnevni center</p><h2>Opravila</h2></div><label className="date-filter">Datum<input type="date" value={taskDate} onChange={(event) => setTaskDate(event.target.value)} /></label></div>
-        <div className="task-list">
-          {tasks.map((task) => (
-            <article className={`task-card ${task.status}`} key={task.id}>
-              <div className="task-main"><span className={`priority-dot ${task.priority}`}></span><div><strong>{task.title}</strong><span>{taskTypeLabels[task.task_type] || task.task_type}{task.bed ? ` · gredica ${task.bed}` : ""}</span></div><span className={`task-state ${task.status}`}>{task.status === "completed" ? "Opravljeno" : "Načrtovano"}</span></div>
-              {task.status !== "completed" && completionTaskId !== task.id && <button className="secondary-button" onClick={() => setCompletionTaskId(task.id)}>ZAKLJUČI</button>}
+function TasksView({ tasks, overdue, formOpen, setFormOpen, onPlan, onHarvest, beds, workers, taskDate, setTaskDate, taskForm, setTaskForm, createTask, completionTaskId, setCompletionTaskId, completion, setCompletion, completeTask }) {
+  const overdueIds = new Set(overdue.map((task) => task.id));
+  const dayTasks = tasks.filter((task) => !overdueIds.has(task.id));
+  const renderTask = (task) => (
+            <article className={`task-card ${task.status}`} id={`task-${task.id}`} key={task.id}>
+              <div className="task-main"><span className={`priority-dot ${task.priority}`}></span><div><strong>{task.title}</strong><span>{taskTypeLabels[task.task_type] || task.task_type}{task.bed ? ` · gredica ${task.bed}` : ""}{task.due_date < today && task.status !== "completed" ? ` · rok ${shortDate(task.due_date)}` : ""}</span></div><span className={`task-state ${task.status}`}>{task.status === "completed" ? "Opravljeno" : "Načrtovano"}</span></div>
+              {task.status !== "completed" && completionTaskId !== task.id && <div className="home-row-actions"><TaskShortcut task={task} onPlan={onPlan} onHarvest={onHarvest} /><button className="secondary-button" onClick={() => setCompletionTaskId(task.id)}>ZAKLJUČI</button></div>}
               {completionTaskId === task.id && (
                 <form className="completion-form" onSubmit={(event) => completeTask(event, task.id)}>
                   <label>Trajanje (min)<input type="number" min={completion.worker_id ? "1" : "0"} value={completion.duration_minutes} onChange={(event) => setCompletion({ ...completion, duration_minutes: event.target.value })} required={Boolean(completion.worker_id)} /></label>
@@ -1775,8 +1798,24 @@ function TasksView({ tasks, beds, workers, taskDate, setTaskDate, taskForm, setT
               )}
               {task.status === "completed" && <div className="completion-summary">{task.duration_minutes != null && <span>{task.duration_minutes} min</span>}{task.labor_worker && <span>{task.labor_worker} · {task.labor_cost_eur.toFixed(2)} € dela</span>}{task.quantity_used != null && <span>{task.quantity_used} {task.unit || ""}</span>}{task.notes && <span>{task.notes}</span>}</div>}
             </article>
-          ))}
-          {!tasks.length && <p className="empty-state">Za izbrani datum ni opravil.</p>}
+  );
+  return (
+    <>
+      <section className="panel">
+        <div className="section-heading"><div><p className="eyebrow">Dnevni center</p><h2>Opravila</h2></div><button type="button" className={formOpen ? "secondary-button" : "primary-button"} aria-expanded={formOpen} onClick={() => setFormOpen(!formOpen)}>{formOpen ? "ZAPRI" : "+ DODAJ"}</button></div>
+        {formOpen && <form className="task-form toggled-form" onSubmit={createTask}>
+          <label className="wide">Opravilo<input value={taskForm.title} onChange={(event) => setTaskForm({ ...taskForm, title: event.target.value })} placeholder="Npr. zalivanje A1–A6" required /></label>
+          <label>Vrsta<select value={taskForm.task_type} onChange={(event) => setTaskForm({ ...taskForm, task_type: event.target.value })}>{Object.entries(taskTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+          <label>Datum<input type="date" value={taskForm.due_date} onChange={(event) => setTaskForm({ ...taskForm, due_date: event.target.value })} required /></label>
+          <label>Gredica<select value={taskForm.bed_id} onChange={(event) => setTaskForm({ ...taskForm, bed_id: event.target.value })}><option value="">Vse / brez gredice</option>{beds.map((bed) => <option key={bed.id} value={bed.id}>{bed.name}</option>)}</select></label>
+          <label>Prioriteta<select value={taskForm.priority} onChange={(event) => setTaskForm({ ...taskForm, priority: event.target.value })}><option value="low">Nizka</option><option value="normal">Normalna</option><option value="high">Visoka</option></select></label>
+          <button className="primary-button" type="submit">DODAJ OPRAVILO</button>
+        </form>}
+        {overdue.length > 0 && <div className="home-group"><h3 className="home-overdue-title">Zamujeno: {countLabel(overdue.length, TASK_FORMS)}</h3><div className="task-list">{overdue.map(renderTask)}</div></div>}
+        <label className="date-filter">Datum<input type="date" value={taskDate} onChange={(event) => setTaskDate(event.target.value)} /></label>
+        <div className="task-list">
+          {dayTasks.map(renderTask)}
+          {!dayTasks.length && <p className="empty-state">Za izbrani datum ni {overdue.length > 0 ? "drugih " : ""}opravil.</p>}
         </div>
       </section>
     </>
@@ -1843,7 +1882,7 @@ function EconomicsView({ beds, plantings, harvests, economics, harvestForm, setH
       <article className="metric-card"><span>Dobiček</span><strong>{economics.reduce((sum, item) => sum + item.profit_eur, 0).toFixed(2)} €</strong><small>prihodki − stroški</small></article>
     </section>
     <section className="economics-forms">
-      <form className="panel compact-form" onSubmit={(event) => submit(event, "/api/harvests", { ...harvestForm, planting_id: Number(harvestForm.planting_id), quantity_kg: Number(harvestForm.quantity_kg) }, () => setHarvestForm({ ...harvestForm, quantity_kg: "", notes: "" }))}>
+      <form id="harvest-form" className="panel compact-form" onSubmit={(event) => submit(event, "/api/harvests", { ...harvestForm, planting_id: Number(harvestForm.planting_id), quantity_kg: Number(harvestForm.quantity_kg) }, () => setHarvestForm({ ...harvestForm, quantity_kg: "", notes: "" }))}>
         <h2>Zabeleži žetev</h2>
         <label>Aktivna setev<select value={harvestForm.planting_id} onChange={(e) => setHarvestForm({ ...harvestForm, planting_id: e.target.value, finish_planting: Boolean(plantings.find((p) => String(p.id) === e.target.value)?.resow_after_cut) })} required>{plantings.map((p) => <option key={p.id} value={p.id}>{p.bed} · {p.crop} {p.variety}</option>)}</select></label>
         <label>Datum<input type="date" value={harvestForm.harvest_date} onChange={(e) => setHarvestForm({ ...harvestForm, harvest_date: e.target.value })} required /></label>
@@ -1858,6 +1897,7 @@ function EconomicsView({ beds, plantings, harvests, economics, harvestForm, setH
         <label>Kategorija<select value={costForm.category} onChange={(e) => setCostForm({ ...costForm, category: e.target.value })}><option value="labor">Delo – ročni strošek</option><option value="seed">Seme</option><option value="fertilizer">Gnojilo</option><option value="water">Voda</option><option value="packaging">Embalaža</option><option value="other">Drugo</option></select></label>
         <label>Znesek (€)<input type="number" min="0.01" step="0.01" value={costForm.amount_eur} onChange={(e) => setCostForm({ ...costForm, amount_eur: e.target.value })} required /></label>
         <label>Opis<input value={costForm.description} onChange={(e) => setCostForm({ ...costForm, description: e.target.value })} required /></label>
+        {COST_ENTRY_HINTS[costForm.category] && <p className="muted">{COST_ENTRY_HINTS[costForm.category]}</p>}
         <button className="primary-button">SHRANI STROŠEK</button>
       </form>
       <form className="panel compact-form" onSubmit={(event) => submit(event, "/api/sales", { ...saleForm, harvest_id: Number(saleForm.harvest_id), quantity_kg: Number(saleForm.quantity_kg), price_per_kg_eur: Number(saleForm.price_per_kg_eur) }, () => setSaleForm({ ...saleForm, quantity_kg: "", price_per_kg_eur: "", customer: "" }))}>
@@ -2641,6 +2681,7 @@ function AuthenticationView({ auth, form, setForm, submit, error, changeServer, 
       {error && <div className="message error">⚠ {error}</div>}
       <button className="primary-button" type="submit">{setup ? "ZAŠČITI IN NADALJUJ" : "PRIJAVA"}</button>
       {!setup && <p className="auth-hint">Prijava velja {auth.session_days || 30} dni na tej napravi ali do odjave.</p>}
+      {!setup && <a className="auth-pos-link" href="/pos.html">Odpri POS prodajo</a>}
       {changeServer && <div className="server-choice"><small>Povezano: {serverUrl}</small><button type="button" className="text-button" onClick={changeServer}>IZBERI DRUG STREŽNIK</button></div>}
     </form>}
   </main>;

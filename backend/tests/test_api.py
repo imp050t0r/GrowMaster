@@ -573,11 +573,12 @@ def test_bed_planting_and_task_workflow(monkeypatch) -> None:
         assert {item["task_type"] for item in review_data["suggestions"]} == {
             "bed_planning"
         }
-        b1_planning = next(
-            item
-            for item in review_data["suggestions"]
-            if item["bed_id"] == new_bed.json()["id"]
-        )
+        # All unplanned empty beds share one suggestion instead of one task each.
+        assert review_data["suggestion_count"] == 1
+        b1_planning = review_data["suggestions"][0]
+        assert b1_planning["bed_id"] is None
+        assert new_bed.json()["name"] in b1_planning["title"]
+        assert b1_planning["due_date"] == "2026-08-12"
         applied_review = client.post(
             "/api/task-review/apply",
             json={

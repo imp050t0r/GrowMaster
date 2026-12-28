@@ -1,88 +1,59 @@
-const STYLE_ID = "gm-mobile-tools-style";
-const BUTTON_ID = "gm-mobile-tools-launch";
-const PANEL_ID = "gm-mobile-tools-panel";
-
-function installStyles() {
-  if (document.getElementById(STYLE_ID)) return;
-  document.head.insertAdjacentHTML("beforeend", `<style id="${STYLE_ID}">
-    #${BUTTON_ID},#${PANEL_ID}{display:none}
-    @media (max-width:760px){
-      .growmaster-pos-launcher,#gm-seed-button,#gm-seed-web-btn,.gm-backup-launch{display:none!important}
-      #${BUTTON_ID}{
-        display:flex;position:fixed;right:12px;bottom:calc(94px + env(safe-area-inset-bottom));z-index:1260;
-        align-items:center;gap:7px;border:0;border-radius:999px;padding:11px 15px;background:#143c2f;color:#fff;
-        font:800 14px/1 system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:0 8px 26px rgba(0,0,0,.24);cursor:pointer
-      }
-      #${PANEL_ID}.open{display:flex}
-      #${PANEL_ID}{position:fixed;inset:0;z-index:1500;align-items:flex-end;background:rgba(7,17,13,.54);backdrop-filter:blur(3px)}
-      .gm-mobile-tools-sheet{width:100%;box-sizing:border-box;background:#f7f4ec;border-radius:22px 22px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -16px 44px rgba(0,0,0,.28)}
-      .gm-mobile-tools-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
-      .gm-mobile-tools-head h2{margin:0;color:#143c2f;font-size:21px}.gm-mobile-tools-close{border:0;background:#e9e4d9;color:#143c2f;border-radius:999px;width:38px;height:38px;font-size:24px;line-height:1;cursor:pointer}
-      .gm-mobile-tools-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-      .gm-mobile-tool{min-height:86px;border:1px solid #d9d4c8;border-radius:16px;background:#fff;color:#143c2f;padding:14px 12px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:7px;text-align:left;font:800 15px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 5px 16px rgba(20,60,47,.08)}
-      .gm-mobile-tool-icon{font-size:25px;line-height:1}.gm-mobile-tool small{font-size:11px;font-weight:600;color:#6c6a63}
-    }
-  </style>`);
-}
+// The "Orodja" dialog, opened from the header or the "Več" menu on every screen size.
+const PANEL_ID = "gm-tools-panel";
+let returnFocus = null;
 
 function closeMenu() {
-  document.getElementById(PANEL_ID)?.classList.remove("open");
+  const panel = document.getElementById(PANEL_ID);
+  if (!panel?.classList.contains("open")) return;
+  panel.classList.remove("open");
+  returnFocus?.focus?.();
 }
 
 function openMenu() {
-  document.getElementById(PANEL_ID)?.classList.add("open");
+  returnFocus = document.activeElement;
+  const panel = document.getElementById(PANEL_ID);
+  panel?.classList.add("open");
+  panel?.querySelector(".gm-tools-close")?.focus();
 }
 
-function openSeedCenter() {
-  closeMenu();
-  if (window.GrowMasterSeedCenter?.open) window.GrowMasterSeedCenter.open("forecast");
-  else document.getElementById("gm-seed-button")?.click();
-}
-
-function openSeedOnline() {
-  closeMenu();
-  if (window.GrowMasterSeedSearch?.open) window.GrowMasterSeedSearch.open();
-  else document.getElementById("gm-seed-web-btn")?.click();
-}
-
-function openBackup() {
-  closeMenu();
-  document.getElementById("gm-backup-launch")?.click();
-}
-
-function openPos() {
-  window.location.assign("/pos.html");
-}
+const TOOLS = {
+  pos: () => window.location.assign("/pos.html"),
+  backup: () => window.GrowMasterBackup?.open(),
+  license: () => window.dispatchEvent(new Event("growmaster:open-license")),
+};
 
 function install() {
-  if (document.getElementById(BUTTON_ID)) return;
-  installStyles();
+  if (document.getElementById(PANEL_ID)) return;
+  document.head.insertAdjacentHTML("beforeend", `<style>
+    #${PANEL_ID}{display:none;position:fixed;inset:0;z-index:1500;align-items:center;justify-content:center;padding:18px;background:rgba(7,17,13,.54);backdrop-filter:blur(3px)}
+    #${PANEL_ID}.open{display:flex}
+    .gm-tools-sheet{width:min(560px,100%);background:#fff;border-radius:20px;padding:20px;box-shadow:0 26px 80px rgba(10,35,26,.28)}
+    .gm-tools-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.gm-tools-head h2{margin:0;color:#143c2f}
+    .gm-tools-close{border:0;background:#e8f0eb;color:#143c2f;border-radius:999px;width:44px;height:44px;font-size:24px;line-height:1}
+    .gm-tools-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+    .gm-tool{min-height:96px;border:1px solid #dce7df;border-radius:14px;background:#f3f7f4;color:#143c2f;padding:14px 12px;display:grid;align-content:center;gap:6px;text-align:left;font-weight:800}
+    .gm-tool:hover{border-color:#8ebaa2;background:#edf6f0}.gm-tool small{font-weight:600;color:#597267}
+    @media (max-width:620px){#${PANEL_ID}{align-items:flex-end;padding:0}.gm-tools-sheet{border-radius:20px 20px 0 0;padding-bottom:calc(20px + env(safe-area-inset-bottom))}.gm-tools-grid{grid-template-columns:1fr}.gm-tool{min-height:64px}}
+  </style>`);
   document.body.insertAdjacentHTML("beforeend", `
-    <button id="${BUTTON_ID}" type="button" aria-haspopup="dialog" aria-controls="${PANEL_ID}">☰ ORODJA</button>
     <aside id="${PANEL_ID}" role="dialog" aria-modal="true" aria-label="GrowMaster orodja">
-      <div class="gm-mobile-tools-sheet">
-        <div class="gm-mobile-tools-head"><h2>Orodja</h2><button class="gm-mobile-tools-close" type="button" aria-label="Zapri">×</button></div>
-        <div class="gm-mobile-tools-grid">
-          <button class="gm-mobile-tool" type="button" data-tool="pos"><span class="gm-mobile-tool-icon">🧾</span><span>POS</span><small>Prodaja na lokaciji</small></button>
-          <button class="gm-mobile-tool" type="button" data-tool="seed"><span class="gm-mobile-tool-icon">🌱</span><span>Seme</span><small>Seed Center in zaloga</small></button>
-          <button class="gm-mobile-tool" type="button" data-tool="seed-online"><span class="gm-mobile-tool-icon">🌐</span><span>Seme online</span><small>Dobavitelji in nabava</small></button>
-          <button class="gm-mobile-tool" type="button" data-tool="backup"><span class="gm-mobile-tool-icon">💾</span><span>Backup</span><small>Varnostna kopija in obnova</small></button>
+      <div class="gm-tools-sheet">
+        <div class="gm-tools-head"><h2>Orodja</h2><button class="gm-tools-close" type="button" aria-label="Zapri">×</button></div>
+        <div class="gm-tools-grid">
+          <button class="gm-tool" type="button" data-tool="pos"><span>POS</span><small>Prodaja na lokaciji</small></button>
+          <button class="gm-tool" type="button" data-tool="backup"><span>Varnostna kopija</span><small>Shrani ali obnovi podatke</small></button>
+          <button class="gm-tool" type="button" data-tool="license"><span>Licenca</span><small>Stanje in aktivacija</small></button>
         </div>
       </div>
     </aside>`);
-
   const panel = document.getElementById(PANEL_ID);
-  document.getElementById(BUTTON_ID)?.addEventListener("click", openMenu);
-  panel?.querySelector(".gm-mobile-tools-close")?.addEventListener("click", closeMenu);
-  panel?.addEventListener("click", (event) => {
-    if (event.target === panel) { closeMenu(); return; }
+  panel.addEventListener("click", (event) => {
+    if (event.target === panel || event.target.closest(".gm-tools-close")) { closeMenu(); return; }
     const tool = event.target.closest("[data-tool]")?.dataset.tool;
-    if (tool === "pos") openPos();
-    else if (tool === "seed") openSeedCenter();
-    else if (tool === "seed-online") openSeedOnline();
-    else if (tool === "backup") openBackup();
+    if (tool) { closeMenu(); TOOLS[tool](); }
   });
   document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMenu(); });
+  window.addEventListener("growmaster:open-tools", openMenu);
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", install, { once: true });

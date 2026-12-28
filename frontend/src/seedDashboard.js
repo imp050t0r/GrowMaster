@@ -55,9 +55,11 @@ function renderCard(card, data) {
   const summary = data.summary || {};
   const plans = flattenPlans(data);
   const warnings = data.warnings || [];
+  // The home screen stays quiet unless seed has to be ordered or checked.
+  card.hidden = !(Number(summary.order) || Number(summary.low_stock) || warnings.length);
   card.innerHTML = `
     <div class="gm-seed-dash-head">
-      <div><span class="gm-seed-dash-kicker">Naslednjih 14 dni</span><h2>🌱 Seme za prihajajoče setve</h2><p>${plans.length ? `${plans.length} planiranih setev · preverjena zaloga in rezervacije` : "Trenutno ni planiranih setev, ki bi potrebovale seme."}</p></div>
+      <div><span class="gm-seed-dash-kicker">Naslednjih 14 dni</span><h2>🌱 Seme za prihajajoče setve</h2><p>${plans.length ? `${plans.length} planiranih setev · preverjena zaloga in rezervacije` : warnings.length ? "Za načrtovane setve ni mogoče izračunati količine semena." : "Trenutno ni planiranih setev, ki bi potrebovale seme."}</p></div>
       <div class="gm-seed-dash-actions"><button type="button" class="gm-seed-dash-button secondary" data-gm-seed-refresh>OSVEŽI</button><button type="button" class="gm-seed-dash-button" data-gm-seed-open>ODPRI SEED CENTER</button></div>
     </div>
     <div class="gm-seed-dash-metrics">
@@ -66,16 +68,16 @@ function renderCard(card, data) {
       <div class="gm-seed-dash-metric low"><span>Nizka zaloga</span><strong>${Number(summary.low_stock || 0)}</strong></div>
       <div class="gm-seed-dash-metric order"><span>Za naročiti</span><strong>${Number(summary.order || 0)}</strong></div>
     </div>
-    ${plans.length ? `<div class="gm-seed-dash-list">${plans.slice(0, 6).map((plan) => `<div class="gm-seed-dash-row"><div class="gm-seed-dash-date">${esc(shortDate(plan.sowing_date))}</div><div class="gm-seed-dash-main"><strong>${esc(plan.crop)} · ${esc(plan.variety)}</strong><small>Gredica ${esc(plan.bed)} · ${n(plan.required_quantity, 2)} ${esc(plan.unit)} potrebno</small></div><div class="gm-seed-dash-status ${esc(plan.status)}">${esc(label(plan.status))}</div></div>`).join("")}</div>` : `<div class="gm-seed-dash-empty">V naslednjih 14 dneh ni planiranih setev z izračunano potrebo po semenu.</div>`}
+    ${plans.length ? `<div class="gm-seed-dash-list">${plans.slice(0, 6).map((plan) => `<div class="gm-seed-dash-row"><div class="gm-seed-dash-date">${esc(shortDate(plan.sowing_date))}</div><div class="gm-seed-dash-main"><strong>${esc(plan.crop)} · ${esc(plan.variety)}</strong><small>Gredica ${esc(plan.bed)} · ${n(plan.required_quantity, 2)} ${esc(plan.unit)} potrebno</small></div><div class="gm-seed-dash-status ${esc(plan.status)}">${esc(label(plan.status))}</div></div>`).join("")}</div>` : warnings.length ? "" : `<div class="gm-seed-dash-empty">V naslednjih 14 dneh ni planiranih setev z izračunano potrebo po semenu.</div>`}
     ${plans.length > 6 ? `<div class="gm-seed-dash-warning">Še ${plans.length - 6} setev je prikazanih v Seed Centerju.</div>` : ""}
-    ${warnings.length ? `<div class="gm-seed-dash-warning">⚠ ${warnings.length} planiranih setev nima dovolj podatkov za zanesljiv izračun količine semena.</div>` : ""}
+    ${warnings.length ? `<div class="gm-seed-dash-warning">⚠ Načrtovane setve brez setvene norme: ${warnings.length}. Dopolni jih v Seed Centru.</div>` : ""}
   `;
   card.querySelector("[data-gm-seed-open]")?.addEventListener("click", () => window.GrowMasterSeedCenter?.open?.("forecast"));
   card.querySelector("[data-gm-seed-refresh]")?.addEventListener("click", () => refreshDashboard(true));
 }
 
 function dashboardAnchor() {
-  return document.querySelector(".smart-review-panel");
+  return document.getElementById("gm-home-cards");
 }
 
 async function refreshDashboard(force = false) {
@@ -88,7 +90,8 @@ async function refreshDashboard(force = false) {
     card = document.createElement("section");
     card.id = CARD_ID;
     card.className = "panel";
-    anchor.parentElement?.insertBefore(card, anchor);
+    card.hidden = true;
+    anchor.prepend(card);
   }
   card.innerHTML = `<div class="gm-seed-dash-empty">Preverjam seme za naslednjih 14 dni …</div>`;
   try {
@@ -96,6 +99,7 @@ async function refreshDashboard(force = false) {
     renderCard(card, data);
     lastLoadedAt = Date.now();
   } catch (error) {
+    card.hidden = false;
     card.innerHTML = `<div class="gm-seed-dash-warning">Seed pregled trenutno ni na voljo: ${esc(error.message || "napaka pri povezavi")}</div>`;
   } finally {
     loading = false;
