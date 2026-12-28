@@ -51,6 +51,7 @@ from app.backups import (
     restore_parsed_backup,
     write_automatic_backup,
 )
+from app.agronomic_types import agronomic_type_for
 from app.annual_profitability_pdf import build_annual_profitability_pdf
 from app.adaptive_recommendations import apply_yield_evidence, yield_evidence
 from app.dynamic_dtm import ClimateInput, store_prediction, serialized_prediction
@@ -794,6 +795,7 @@ def create_variety(
     variety = Variety(
         crop_id=crop.id,
         name=name,
+        agronomic_type=agronomic_type_for(crop.name, name),
         days_to_harvest=payload.days_to_harvest,
         days_spring=payload.days_spring or estimates["spring"],
         days_summer=payload.days_summer or estimates["summer"],
@@ -827,6 +829,7 @@ def serialize_planting(planting: Planting) -> dict:
         "crop": planting.crop.name,
         "crop_family": planting.crop.family,
         "variety": planting.variety.name,
+        "agronomic_type": planting.variety.agronomic_type,
         "sowing_date": planting.sowing_date,
         "expected_harvest_date": planting.expected_harvest_date,
         "completed_on": planting.completed_on,
@@ -3968,6 +3971,7 @@ def serialize_crop_plan(plan: CropPlan) -> dict:
         "crop": plan.crop.name,
         "variety_id": plan.variety_id,
         "variety": plan.variety.name,
+        "agronomic_type": plan.variety.agronomic_type,
         "sowing_date": plan.sowing_date,
         "transplant_date": plan.transplant_date,
         "expected_bed_release_date": plan.expected_bed_release_date,

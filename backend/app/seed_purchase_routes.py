@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.agronomic_types import agronomic_type_lookup
 from app.database import get_db
 from app.models import PurchaseOrder, PurchaseOrderItem, Supplier, SupplyItem
 from app.seed_inventory_service import create_lot
@@ -253,6 +254,7 @@ def open_seed_purchase_orders(db: Session = Depends(get_db)) -> dict:
         )
         .order_by(PurchaseOrder.order_date.desc(), PurchaseOrder.id.desc())
     ).all()
+    type_of = agronomic_type_lookup(db)
     result = []
     for order in orders:
         marker = _seed_marker(order)
@@ -267,6 +269,7 @@ def open_seed_purchase_orders(db: Session = Depends(get_db)) -> dict:
                 "supplier": order.supplier.name,
                 "crop": crop,
                 "variety": variety or None,
+                "agronomic_type": type_of(crop, variety),
                 "unit": unit,
                 "ordered_quantity": quantity,
                 "total_eur": round(sum(item.line_total_eur for item in seed_items), 2),

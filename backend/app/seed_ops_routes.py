@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
 from app.models import Crop, CropPlan, Planting, Supplier, SupplyItem
+from app.seed_forecast_routes import _allocate_lots, _package_size_for_lots
 from app.seed_inventory_service import convert_quantity, list_lots, load_inventory
 from app.seed_quantity import calculate_seed_quantity
 from app.seeding_profiles import seeding_profile
@@ -19,16 +20,18 @@ DEFAULT_FARM_ID = 1
 
 
 def _plan_need(plan: CropPlan, reserve_pct: float) -> tuple[float, str] | None:
+    if plan.transplant_date is not None:  # counted in seeds by the nursery forecast
+        return None
     profile = seeding_profile(plan.crop.name, plan.variety.name, plan.crop.family, plan.crop.category)
-    rate = profile.get("seed_rate_g_m2")
+    rate = plan.variety.seed_rate_g_m2 or profile.get("seed_rate_g_m2")
     if rate is None:
         return None
     result = calculate_seed_quantity(float(rate), plan.bed.width_m, plan.bed.length_m, 1, reserve_pct)
-    return float(result["total_grams_with_reserve"]), "g"
+    return float(result["seed_g_total_with_reserve"]), "g"
 
 
-def _converted(lot: dict, target_unit: str, field: str = "quantity") -> float | None:
-    value = lot.get(field)
+def _converted(lot: dict, target_unit: str) -> float | None:
+    value = lot.get("quantity")
     if value in (None, ""):
         return None
     try:
@@ -49,11 +52,11 @@ def reservation_snapshot(db: Session, start: date, end: date, reserve_pct: float
     for plan in plans:
         need = _plan_need(plan, reserve_pct)
         if need is None:
-            warnings.append({"crop_plan_id": plan.id, "crop": plan.crop.name, "variety": plan.variety.name, "code": "missing_seed_rate"})
+            warnings.append({"crop_plan_id": plan.id, "crop": plan.crop.name, "variety": plan.variety.name, "agronomic_type": plan.variety.agronomic_type, "code": "missing_seed_rate"})
             continue
         quantity, unit = need
         key = (plan.crop.name, plan.variety.name, unit)
-        row = grouped.setdefault(key, {"crop": plan.crop.name, "variety": plan.variety.name, "unit": unit, "reserved_quantity": 0.0, "plans": []})
+        row = grouped.setdefault(key, {"crop": plan.crop.name, "variety": plan.variety.name, "agronomic_type": plan.variety.agronomic_type, "unit": unit, "reserved_quantity": 0.0, "plans": []})
         row["reserved_quantity"] += quantity
         row["plans"].append({"crop_plan_id": plan.id, "bed": plan.bed.name, "sowing_date": plan.sowing_date, "reserved_quantity": round(quantity, 2), "unit": unit})
 
@@ -61,11 +64,11 @@ def reservation_snapshot(db: Session, start: date, end: date, reserve_pct: float
     for row in grouped.values():
         lots = list_lots(row["crop"], row["variety"])
         physical = sum(value for lot in lots if (value := _converted(lot, row["unit"])) is not None)
-        packages = [value for lot in lots if (value := _converted(lot, row["unit"], "package_size")) is not None and value > 0]
-        package_size = min(packages) if packages else None
+        package_size = _package_size_for_lots(lots, row["unit"])
+        allocation = _allocate_lots(lots, [{"sowing_date": p["sowing_date"], "required_quantity": p["reserved_quantity"]} for p in row["plans"]], row["unit"])
         reserved = round(row["reserved_quantity"], 2)
-        free = physical - reserved
-        shortage = max(0.0, -free)
+        free = allocation["available"] - reserved
+        shortage = allocation["shortage"]
         package_count = math.ceil(shortage / package_size) if shortage and package_size else 0
         supplier_hint = next((lot.get("supplier") for lot in lots if lot.get("supplier")), None)
         status = "ORDER" if shortage > 0 else ("LOW_STOCK" if free <= reserved * 0.2 else "OK")
@@ -94,7 +97,7 @@ def purchase_drafts(horizon_days: int = Query(default=56, ge=1, le=365), db: Ses
         item_name = f"Seme – {row['crop']} {row['variety']}"
         supplier = suppliers.get((row.get("supplier_hint") or "").casefold())
         supply_item = supply_items.get(item_name.casefold())
-        drafts.append({"crop": row["crop"], "variety": row["variety"], "shortage": row["shortage"], "unit": row["unit"], "package_size": row["package_size"], "packages_to_order": row["packages_to_order"], "order_quantity": row["order_quantity"], "supplier_hint": row.get("supplier_hint"), "supplier_id": supplier.id if supplier else None, "supply_item_id": supply_item.id if supply_item else None, "supply_item_name": item_name, "ready_for_purchase_order": bool(supplier and supply_item and row["order_quantity"]), "purchase_order_payload": {"supplier_id": supplier.id if supplier else None, "order_date": date.today(), "expected_date": None, "payment_method": "bank_transfer", "notes": f"GrowMaster Seed Forecast: {row['crop']} {row['variety']}", "items": [{"supply_item_id": supply_item.id if supply_item else None, "quantity": row["order_quantity"], "unit_price_eur": None}]}, "missing_setup": [name for missing, name in ((supplier is None, "supplier"), (supply_item is None, "supply_item"), (row["package_size"] is None, "package_size")) if missing]})
+        drafts.append({"crop": row["crop"], "variety": row["variety"], "agronomic_type": row["agronomic_type"], "shortage": row["shortage"], "unit": row["unit"], "package_size": row["package_size"], "packages_to_order": row["packages_to_order"], "order_quantity": row["order_quantity"], "supplier_hint": row.get("supplier_hint"), "supplier_id": supplier.id if supplier else None, "supply_item_id": supply_item.id if supply_item else None, "supply_item_name": item_name, "ready_for_purchase_order": bool(supplier and supply_item and row["order_quantity"]), "purchase_order_payload": {"supplier_id": supplier.id if supplier else None, "order_date": date.today(), "expected_date": None, "payment_method": "bank_transfer", "notes": f"GrowMaster Seed Forecast: {row['crop']} {row['variety']}", "items": [{"supply_item_id": supply_item.id if supply_item else None, "quantity": row["order_quantity"], "unit_price_eur": None}]}, "missing_setup": [name for missing, name in ((supplier is None, "supplier"), (supply_item is None, "supply_item"), (row["package_size"] is None, "package_size")) if missing]})
     return {"count": len(drafts), "drafts": drafts, "message": "Osnutek je povezan z obstoječim Purchase Order formatom; pred oddajo dopolni ceno."}
 
 
@@ -115,7 +118,7 @@ def master_data_quality(db: Session = Depends(get_db)) -> dict:
             score = max(0, round(100 * (1 - len(missing) / (len(fields) + 2))))
             status = "complete" if score >= 85 else ("partial" if score >= 50 else "incomplete")
             bands[status] += 1
-            rows.append({"crop": crop.name, "variety": variety.name, "score": score, "status": status, "missing": missing})
+            rows.append({"crop": crop.name, "variety": variety.name, "agronomic_type": variety.agronomic_type, "score": score, "status": status, "missing": missing})
     rows.sort(key=lambda row: (row["score"], row["crop"], row["variety"]))
     return {"count": len(rows), "summary": dict(bands), "items": rows}
 
@@ -146,6 +149,6 @@ def agronomy_learning(min_samples: int = Query(default=2, ge=1, le=20), db: Sess
         current_rate = seeding_profile(crop_name, variety_name, planting.crop.family, planting.crop.category).get("seed_rate_g_m2")
         dtm_delta = observed_dtm - planting.variety.days_to_harvest if observed_dtm is not None else None
         rate_delta = (observed_rate / current_rate - 1) * 100 if observed_rate is not None and current_rate else None
-        suggestions.append({"crop": crop_name, "variety": variety_name, "samples": len(samples), "seed_use_samples": len(rates), "confidence": "high" if len(samples) >= 5 else ("medium" if len(samples) >= 3 else "low"), "current_days_to_harvest": planting.variety.days_to_harvest, "observed_days_to_harvest": observed_dtm, "dtm_delta_days": dtm_delta, "current_seed_rate_g_m2": current_rate, "observed_seed_rate_g_m2": observed_rate, "seed_rate_delta_pct": round(rate_delta, 1) if rate_delta is not None else None, "observed_yield_kg_m2": round(sum(yields) / len(yields), 2), "recommend_seed_rate_update": bool(rate_delta is not None and abs(rate_delta) >= 10 and len(rates) >= min_samples), "recommend_dtm_review": bool(dtm_delta is not None and abs(dtm_delta) >= 5)})
+        suggestions.append({"crop": crop_name, "variety": variety_name, "agronomic_type": planting.variety.agronomic_type, "samples": len(samples), "seed_use_samples": len(rates), "confidence": "high" if len(samples) >= 5 else ("medium" if len(samples) >= 3 else "low"), "current_days_to_harvest": planting.variety.days_to_harvest, "observed_days_to_harvest": observed_dtm, "dtm_delta_days": dtm_delta, "current_seed_rate_g_m2": current_rate, "observed_seed_rate_g_m2": observed_rate, "seed_rate_delta_pct": round(rate_delta, 1) if rate_delta is not None else None, "observed_yield_kg_m2": round(sum(yields) / len(yields), 2), "recommend_seed_rate_update": bool(rate_delta is not None and abs(rate_delta) >= 10 and len(rates) >= min_samples), "recommend_dtm_review": bool(dtm_delta is not None and abs(dtm_delta) >= 5)})
     suggestions.sort(key=lambda item: (-item["samples"], item["crop"], item["variety"]))
     return {"min_samples": min_samples, "count": len(suggestions), "suggestions": suggestions, "principle": "DTM in pridelek uporabljata dejanske žetve; setvena norma se uči samo iz izrecno zapisane dejanske porabe semena."}

@@ -3,6 +3,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.agronomic_types import agronomic_type_for
 from app.johnnys_catalog import JOHNNYS_SLOVENIA_VARIETIES
 from app.harvest_profiles import HARVEST_PROFILE_FIELDS, default_harvest_profile
 from app.maturity import estimated_seasonal_days
@@ -859,6 +860,8 @@ def seed_database(db: Session) -> None:
     for crop in existing_crops.values():
         fallback = default_calendar_for_crop(crop.name, crop.category)
         for existing_variety in crop.varieties:
+            if existing_variety.agronomic_type is None:
+                existing_variety.agronomic_type = agronomic_type_for(crop.name, existing_variety.name)
             for field in CALENDAR_FIELDS:
                 if (
                     getattr(existing_variety, field) is None

@@ -7,6 +7,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.agronomic_types import agronomic_type_for
 from app.maturity import estimated_seasonal_days
 from app.models import Crop, Variety
 
@@ -39,6 +40,7 @@ def serialize_master_data(db: Session) -> dict:
                 "varieties": [
                     {
                         "name": variety.name,
+                        "agronomic_type": variety.agronomic_type,
                         "days_to_harvest": variety.days_to_harvest,
                         "days_spring": variety.days_spring,
                         "days_summer": variety.days_summer,
@@ -147,7 +149,12 @@ def synchronize_master_data(db: Session, payload: dict | None = None) -> dict:
                 raise ValueError(f"Kultura {name} vsebuje sorto brez imena.")
             days = int(variety_data["days_to_harvest"])
             estimates = estimated_seasonal_days(days)
+            variety = varieties.get(variety_name.casefold())
             values = {
+                # Files from before this field, or without a type, must not erase a known one.
+                "agronomic_type": variety_data.get("agronomic_type")
+                or (variety.agronomic_type if variety else None)
+                or agronomic_type_for(name, variety_name),
                 "days_to_harvest": days,
                 "days_spring": int(variety_data.get("days_spring") or estimates["spring"]),
                 "days_summer": int(variety_data.get("days_summer") or estimates["summer"]),
@@ -185,7 +192,6 @@ def synchronize_master_data(db: Session, payload: dict | None = None) -> dict:
                 "harvest_profile_note": variety_data.get("harvest_profile_note"),
                 "harvest_source_url": variety_data.get("harvest_source_url"),
             }
-            variety = varieties.get(variety_name.casefold())
             if variety is None:
                 variety = Variety(name=variety_name, **values)
                 crop.varieties.append(variety)

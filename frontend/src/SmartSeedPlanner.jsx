@@ -1,4 +1,5 @@
 import React, {useEffect,useState} from "react";
+import { plantText } from "./plantLabel";
 import {apiRequest} from "./platform";
 import {NurserySeedPlanner} from "./NurserySeedPlanner";
 export function SmartSeedPlanner({plans,start,end}) {
@@ -16,14 +17,14 @@ export function SmartSeedPlanner({plans,start,end}) {
     {error&&<p role="alert">{error}</p>}{!report&&!error&&<p>Nalaganje potreb …</p>}
     {report&&<><p>Načrtovane setve: {report.planned_sowings} · Sorte s primanjkljajem: {report.summary.order}</p>
       {!report.planned_sowings&&<p>Dodaj prihodnje načrte setev in izberi ustrezno obdobje.</p>}
-      {report.items.map(item=><details key={`${item.crop}-${item.variety}`}><summary>{item.crop} · {item.variety} · {item.shortage>0?`Manjka ${item.shortage} g`:"Zaloga zadostuje"}</summary>
+      {report.items.map(item=><details key={`${item.crop}-${item.variety}`}><summary>{plantText(item)} · {item.shortage>0?`Manjka ${item.shortage} g`:"Zaloga zadostuje"}</summary>
         <p>Potreba: {item.required_quantity} g · Uporabna zaloga za načrt: {item.available_quantity} g</p>
         {item.shortage>0&&<p>Potrebno do: {item.first_shortage_date} · {item.packages_to_order==null?"Vnesi velikost pakiranja za predlog nakupa.":`${item.packages_to_order} pakiranj po ${item.package_size} g (${item.order_quantity} g)`}</p>}
         {item.expired_quantity>0&&<p>{item.expired_quantity} g neporabljene zaloge ima rok pred zadnjo setvijo.</p>}
         <ul>{item.plans.map(p=><li key={p.crop_plan_id}>{p.sowing_date} · {p.bed} · {p.required_quantity} g · primanjkljaj {p.shortage} g</li>)}</ul>
         {item.stock_warnings.map((w,i)=><p key={i}>{w.message}</p>)}
       </details>)}
-      {report.warnings.map(w=><p key={w.crop_plan_id}>{w.sowing_date} · {w.crop} · {w.variety}: {w.message}</p>)}
+      {report.warnings.map(w=><p key={w.crop_plan_id}>{w.sowing_date} · {plantText(w)}: {w.message}</p>)}
     </>}
     <small>Zaloga brez roka je vključena z opozorilom. Upoštevane so samo serije iste sorte; obloženo seme se ne pretvarja v grame. Potrebe sadik izračunaj posebej spodaj.</small>
     <NurserySeedPlanner plans={plans} start={start} end={end}/>

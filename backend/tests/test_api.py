@@ -111,12 +111,12 @@ def test_bed_planting_and_task_workflow(monkeypatch) -> None:
             },
         ).status_code == 409
 
-        assert run_migrations() == "0025_irrigation_hydraulics"
-        assert run_migrations() == "0025_irrigation_hydraulics"
+        assert run_migrations() == "0026_variety_agronomic_type"
+        assert run_migrations() == "0026_variety_agronomic_type"
         with engine.connect() as connection:
             assert connection.scalar(
                 select(func.count()).select_from(schema_migrations)
-            ) == 25
+            ) == 26
         initial_profile = client.get("/api/farm-profile")
         assert initial_profile.status_code == 200
         assert initial_profile.json()["farm_name"] == "Testna kmetija"
@@ -2471,7 +2471,7 @@ def test_bed_planting_and_task_workflow(monkeypatch) -> None:
         data_safety = client.get("/api/system/data-safety")
         assert data_safety.status_code == 200
         data_safety_summary = data_safety.json()
-        assert data_safety_summary["schema_revision"] == "0025_irrigation_hydraulics"
+        assert data_safety_summary["schema_revision"] == "0026_variety_agronomic_type"
         assert data_safety_summary["backup_format_version"] == 1
         assert data_safety_summary["storage_location"] is None
         assert data_safety_summary["storage_move_supported"] is False
@@ -2570,6 +2570,7 @@ def test_bed_planting_and_task_workflow(monkeypatch) -> None:
             assert all(row[field] is None for row in parsed_old.rows_by_table[table] for field in DTM_COLUMNS)
 
         metadata_fields = {
+            "agronomic_type",
             "source_name",
             "source_url",
             "seed_forms",

@@ -9,6 +9,7 @@ class VarietyOut(BaseModel):
 
     id: int
     name: str
+    agronomic_type: str | None
     days_to_harvest: int
     days_spring: int
     days_summer: int

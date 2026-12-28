@@ -1,3 +1,4 @@
+import { plantText } from "./plantLabel";
 import { apiRequest } from "./platform";
 
 const CARD_ID = "gm-sowing-dashboard-card";
@@ -25,7 +26,7 @@ function flattenForecast(data){
   const rows=[];
   for(const item of data.items||[]){
     for(const plan of item.plans||[]){
-      rows.push({...plan,crop:item.crop,variety:item.variety,seed_status:item.status,unit:item.unit,required_quantity:plan.required_quantity ?? plan.reserved_quantity ?? null});
+      rows.push({...plan,crop:item.crop,variety:item.variety,agronomic_type:item.agronomic_type,seed_status:item.status,unit:item.unit,required_quantity:plan.required_quantity ?? plan.reserved_quantity ?? null});
     }
   }
   return rows;
@@ -75,7 +76,7 @@ function buildQueue(forecast, plans, crops, beds, plantings){
 
 function renderRows(items){
   if(!items.length) return `<div class="gm-sow-empty">Ni setev v tem obdobju.</div>`;
-  return `<div class="gm-sow-list">${items.map(item=>`<div class="gm-sow-row"><div class="gm-sow-date">${esc(shortDate(item.sowing_date))}</div><div class="gm-sow-main"><strong>${esc(item.crop)} · ${esc(item.variety)}</strong><small>Gredica ${esc(item.bed)}${item.required_quantity!=null?` · ${Number(item.required_quantity).toLocaleString("sl-SI",{maximumFractionDigits:2})} ${esc(item.unit)} semena`:""}</small><div class="gm-sow-reasons">${item.reasons.slice(0,4).map(r=>`<span class="gm-sow-chip ${r.level}">${esc(r.text)}</span>`).join("")}</div></div><div class="gm-sow-status ${item.status}">${item.status==="READY"?"POSEJ":item.status==="ATTENTION"?"PREVERI":"USTAVI"}</div></div>`).join("")}</div>`;
+  return `<div class="gm-sow-list">${items.map(item=>`<div class="gm-sow-row"><div class="gm-sow-date">${esc(shortDate(item.sowing_date))}</div><div class="gm-sow-main"><strong>${esc(plantText(item))}</strong><small>Gredica ${esc(item.bed)}${item.required_quantity!=null?` · ${Number(item.required_quantity).toLocaleString("sl-SI",{maximumFractionDigits:2})} ${esc(item.unit)} semena`:""}</small><div class="gm-sow-reasons">${item.reasons.slice(0,4).map(r=>`<span class="gm-sow-chip ${r.level}">${esc(r.text)}</span>`).join("")}</div></div><div class="gm-sow-status ${item.status}">${item.status==="READY"?"POSEJ":item.status==="ATTENTION"?"PREVERI":"USTAVI"}</div></div>`).join("")}</div>`;
 }
 
 function render(card, queue){
