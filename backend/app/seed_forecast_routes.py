@@ -74,7 +74,7 @@ def _allocate_lots(lots: list[dict], plans: list[dict], target_unit: str) -> dic
     last_date = plans[-1]["sowing_date"]
     available = sum(p["required_quantity"] for p in plans) - shortage + sum(l["quantity"] for l in usable if l["expiry"] >= last_date)
     expired = sum(l["quantity"] for l in usable if l["expiry"] < last_date)
-    return {"available": available, "shortage": shortage, "expired_quantity": expired, "warnings": warnings}
+    return {"available": available, "shortage": round(shortage, 2), "expired_quantity": expired, "warnings": warnings}
 
 
 def _nursery_packages(lots: list[dict], shortage: int) -> list[dict]:

@@ -14,7 +14,7 @@ from app.master_data_service import serialize_master_data, synchronize_master_da
 from app.migrations import add_variety_agronomic_type
 from app.models import Bed, Crop, CropPlan, Farm, Harvest, Planting, Supplier, Variety
 from app.seed import seed_database
-from app.seed_forecast_routes import router as forecast_router
+from app.seed_forecast_routes import _allocate_lots, router as forecast_router
 from app.seed_inventory_routes import router as inventory_router
 from app.seed_ops_routes import router as ops_router
 from app.seed_purchase_routes import router as purchase_router
@@ -181,3 +181,8 @@ def test_reservations_and_drafts_match_the_forecast(db, farm, tmp_path, monkeypa
     assert (forecast[0]["required_quantity"], forecast[0]["status"]) == (42, "ORDER")
     assert (reserved[0]["reserved_quantity"], reserved[0]["status"]) == (42, "ORDER")
     assert (reserved[0]["physical_quantity"], reserved[0]["free_quantity"]) == (500, -21)
+
+
+def test_stock_that_exactly_covers_the_need_has_no_shortage():
+    sowings = [{"sowing_date": date(2027, 3, day), "required_quantity": 12.6} for day in (1, 2, 3)]
+    assert _allocate_lots([{"id": 1, "unit": "g", "quantity": 37.8}], sowings, "g")["shortage"] == 0
