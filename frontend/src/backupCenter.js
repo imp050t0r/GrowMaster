@@ -68,7 +68,7 @@ async function chooseRestoreFile() {
 
 async function readBackupSummary(file) {
   if (!file.name.toLowerCase().endsWith(".json")) throw new Error("Izberi GrowMaster .json backup datoteko.");
-  if (file.size > 25 * 1024 * 1024) throw new Error("Backup je večji od dovoljenih 25 MB.");
+  if (file.size > 250 * 1024 * 1024) throw new Error("Backup je večji od dovoljenih 250 MB.");
   let documentData;
   try { documentData = JSON.parse(await file.text()); }
   catch { throw new Error("Datoteka ni veljaven JSON backup."); }

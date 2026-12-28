@@ -10,14 +10,14 @@ Startup stops if the database contains an unknown newer revision. This prevents 
 
 ## Portable backup
 
-`GET /api/system/backups/export` downloads one JSON file containing every business-data table, including archived invoice PDFs. Authentication credentials and active sessions are deliberately excluded, so restoring a backup never replaces the current administrator password. Dates and binary values use explicit portable encodings. The document contains:
+`GET /api/system/backups/export` downloads one JSON file containing every business-data table, including archived invoice PDFs, and the seed stock (lots, transactions and seed used per planting), which GrowMaster keeps in a separate file. Restoring a backup made before seed stock was included leaves the current seed stock unchanged. Authentication credentials and active sessions are deliberately excluded, so restoring a backup never replaces the current administrator password. Dates and binary values use explicit portable encodings. The document contains:
 
 - backup-format and database-schema versions,
 - creation time and record counts,
 - every row from every GrowMaster data table,
 - a SHA-256 checksum over the canonical payload.
 
-The restore validator rejects an incomplete file, a changed checksum, an unsupported format, a different schema revision, unexpected tables or columns, malformed values and files larger than 25 MB.
+The restore validator rejects an incomplete file, a changed checksum, an unsupported format, a different schema revision, unexpected tables or columns, malformed values and files larger than 250 MB.
 
 ## Scheduled daily backups
 

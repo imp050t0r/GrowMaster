@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 import hashlib
 import hmac
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -17,13 +18,18 @@ from app.database import Base
 from app.maturity import estimated_seasonal_days
 from app.migrations import latest_revision
 import app.models  # noqa: F401  Ensures every mapped table is registered.
+from app.seed_inventory_service import SCHEMA_VERSION as SEED_INVENTORY_VERSION, load_inventory, save_inventory
+
+
+logger = logging.getLogger(__name__)
 
 
 BACKUP_FORMAT = "growmaster-portable-backup"
 BACKUP_FORMAT_VERSION = 1
 BACKUP_SCHEMA_REVISION = "0001_current_schema"
 SECURITY_TABLES = {"admin_credentials", "auth_sessions"}
-MAX_BACKUP_BYTES = 25 * 1024 * 1024
+# Keep in step with client_max_body_size in frontend/nginx.conf and backupCenter.js.
+MAX_BACKUP_BYTES = 250 * 1024 * 1024
 AUTOMATIC_BACKUP_RETENTION = 10
 AUTOMATIC_BACKUP_PATTERN = re.compile(
     r"^growmaster-auto-\d{8}T\d{6}Z-[0-9a-f]{8}\.json$"
@@ -80,6 +86,7 @@ class ParsedBackup:
     rows_by_table: dict[str, list[dict]]
     record_count: int
     created_at: str
+    seed_inventory: dict | None = None  # None: made before backups included seed stock.
 
 
 def backup_directory() -> Path:
@@ -191,6 +198,15 @@ def database_summary(db: Session) -> dict:
     }
 
 
+def _current_seed_inventory() -> dict | None:
+    """Seed lots live in a file; if it is unreadable, still back up the database."""
+    try:
+        return load_inventory()
+    except (OSError, ValueError, AttributeError):
+        logger.exception("Seed inventory cannot be read and is missing from this backup.")
+        return None
+
+
 def create_backup_bytes(db: Session) -> tuple[bytes, dict]:
     tables: dict[str, list[dict]] = {}
     record_count = 0
@@ -211,6 +227,9 @@ def create_backup_bytes(db: Session) -> tuple[bytes, dict]:
         "record_count": record_count,
         "tables": tables,
     }
+    seed_inventory = _current_seed_inventory()
+    if seed_inventory is not None:
+        payload["seed_inventory"] = seed_inventory
     checksum = hashlib.sha256(canonical_json(payload)).hexdigest()
     document = {"checksum_sha256": checksum, "payload": payload}
     content = json.dumps(
@@ -360,7 +379,15 @@ def parse_backup(content: bytes) -> ParsedBackup:
         datetime.fromisoformat(created_at)
     except ValueError as error:
         raise BackupValidationError("Datum varnostne kopije ni veljaven.") from error
-    return ParsedBackup(rows_by_table, record_count, created_at)
+    seed_inventory = payload.get("seed_inventory")
+    if "seed_inventory" in payload and not (
+        isinstance(seed_inventory, dict)
+        and seed_inventory.get("schema_version") == SEED_INVENTORY_VERSION
+        and isinstance(seed_inventory.get("lots"), list)
+        and isinstance(seed_inventory.get("transactions"), list)
+    ):
+        raise BackupValidationError("Zaloga semena v varnostni kopiji ni veljavna.")
+    return ParsedBackup(rows_by_table, record_count, created_at, seed_inventory)
 
 
 def write_automatic_backup(content: bytes, checksum: str) -> str:
@@ -531,6 +558,8 @@ def reset_postgres_sequences(db: Session) -> None:
 
 def restore_parsed_backup(db: Session, backup: ParsedBackup) -> None:
     tables = backup_tables()
+    previous_seed = _current_seed_inventory()
+    seed_replaced = False
     try:
         for table in reversed(tables):
             db.execute(table.delete())
@@ -539,9 +568,14 @@ def restore_parsed_backup(db: Session, backup: ParsedBackup) -> None:
             if rows:
                 db.execute(table.insert(), rows)
         reset_postgres_sequences(db)
+        if backup.seed_inventory is not None and backup.seed_inventory != previous_seed:
+            save_inventory(backup.seed_inventory)
+            seed_replaced = True
         db.commit()
     except Exception as error:
         db.rollback()
+        if seed_replaced and previous_seed is not None:
+            save_inventory(previous_seed)
         raise BackupRestoreError(
             "Obnovitev ni uspela; prvotni podatki so ostali nespremenjeni."
         ) from error
