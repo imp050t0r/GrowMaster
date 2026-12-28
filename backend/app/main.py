@@ -1489,6 +1489,13 @@ def add_automatic_tasks(db: Session, planting: Planting, bed: Bed) -> None:
         )
 
 
+def empty_bed_planning_date(review_date: date) -> date:
+    """Plan within a week, but leave the start of winter free: prepare for spring in mid-January."""
+    if review_date.month >= 11:
+        return date(review_date.year + 1, 1, 15)
+    return review_date + timedelta(days=7)
+
+
 def build_task_review(db: Session, review_date: date, horizon_days: int) -> dict:
     """Build a deterministic, local review of work that may be missing."""
     horizon_end = review_date + timedelta(days=horizon_days)
@@ -1562,12 +1569,23 @@ def build_task_review(db: Session, review_date: date, horizon_days: int) -> dict
         and task.due_date >= review_date - timedelta(days=14)
     }
 
+    # One shared task (without a bed) covers the planning of all empty beds.
+    shared_bed_planning = any(
+        task.bed_id is None
+        and task.task_type == "bed_planning"
+        and (
+            task.status == "planned"
+            or (task.status == "completed" and task.due_date >= review_date - timedelta(days=14))
+        )
+        for task in all_tasks
+    )
+
     suggestions: list[dict] = []
 
     def add_suggestion(
         *,
         key: str,
-        bed: Bed,
+        bed: Bed | None,
         title: str,
         task_type: str,
         due_date: date,
@@ -1579,8 +1597,8 @@ def build_task_review(db: Session, review_date: date, horizon_days: int) -> dict
         suggestions.append(
             {
                 "key": key,
-                "bed_id": bed.id,
-                "bed": bed.name,
+                "bed_id": bed.id if bed else None,
+                "bed": bed.name if bed else None,
                 "planting_id": planting.id if planting else None,
                 "crop": planting.crop.name if planting else None,
                 "variety": planting.variety.name if planting else None,
@@ -1690,24 +1708,37 @@ def build_task_review(db: Session, review_date: date, horizon_days: int) -> dict
                 )
 
     active_bed_ids = {planting.bed_id for planting in active_plantings}
-    for bed in beds:
-        if bed.id in active_bed_ids or bed.status != "empty":
-            continue
-        if (
-            bed.id in planned_bed_ids
-            or bed.id in open_bed_planning
-            or bed.id in recently_reviewed_empty_beds
-        ):
-            continue
+    unplanned_beds = [
+        bed
+        for bed in beds
+        if bed.id not in active_bed_ids
+        and bed.status == "empty"
+        and bed.id not in planned_bed_ids
+        and bed.id not in open_bed_planning
+        and bed.id not in recently_reviewed_empty_beds
+    ]
+    if unplanned_beds and not shared_bed_planning:
+        names = ", ".join(bed.name for bed in unplanned_beds)
+        single = unplanned_beds[0] if len(unplanned_beds) == 1 else None
         add_suggestion(
-            key=f"bed-planning:{bed.id}:{review_date.isoformat()}",
-            bed=bed,
-            title=f"Načrtuj zasaditev prazne gredice {bed.name}",
+            key=(
+                f"bed-planning:{single.id if single else 'all'}:{review_date.isoformat()}"
+            ),
+            bed=single,
+            title=(
+                f"Načrtuj zasaditev prazne gredice {single.name}"
+                if single
+                else f"Načrtuj prazne gredice ({len(unplanned_beds)}): {names}"
+            ),
             task_type="bed_planning",
-            due_date=review_date,
+            due_date=empty_bed_planning_date(review_date),
             priority="low",
-            reason="Gredica je prazna in zanjo ni pripravljenega načrta setve.",
-            stage="Prazna gredica",
+            reason=(
+                "Gredica je prazna in zanjo ni pripravljenega načrta setve."
+                if single
+                else f"Brez načrta setve so: {names}."
+            ),
+            stage="Prazna gredica" if single else "Prazne gredice",
         )
 
     priority_order = {"high": 0, "normal": 1, "low": 2}
@@ -1715,7 +1746,7 @@ def build_task_review(db: Session, review_date: date, horizon_days: int) -> dict
         key=lambda item: (
             item["due_date"],
             priority_order[item["priority"]],
-            item["bed"],
+            item["bed"] or "",
             item["key"],
         )
     )
