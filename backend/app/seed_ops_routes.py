@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
 from app.models import Crop, CropPlan, Planting, Supplier, SupplyItem
+from app.seed_forecast_routes import _allocate_lots, _package_size_for_lots
 from app.seed_inventory_service import convert_quantity, list_lots, load_inventory
 from app.seed_quantity import calculate_seed_quantity
 from app.seeding_profiles import seeding_profile
@@ -19,16 +20,18 @@ DEFAULT_FARM_ID = 1
 
 
 def _plan_need(plan: CropPlan, reserve_pct: float) -> tuple[float, str] | None:
+    if plan.transplant_date is not None:  # counted in seeds by the nursery forecast
+        return None
     profile = seeding_profile(plan.crop.name, plan.variety.name, plan.crop.family, plan.crop.category)
-    rate = profile.get("seed_rate_g_m2")
+    rate = plan.variety.seed_rate_g_m2 or profile.get("seed_rate_g_m2")
     if rate is None:
         return None
     result = calculate_seed_quantity(float(rate), plan.bed.width_m, plan.bed.length_m, 1, reserve_pct)
     return float(result["seed_g_total_with_reserve"]), "g"
 
 
-def _converted(lot: dict, target_unit: str, field: str = "quantity") -> float | None:
-    value = lot.get(field)
+def _converted(lot: dict, target_unit: str) -> float | None:
+    value = lot.get("quantity")
     if value in (None, ""):
         return None
     try:
@@ -61,11 +64,11 @@ def reservation_snapshot(db: Session, start: date, end: date, reserve_pct: float
     for row in grouped.values():
         lots = list_lots(row["crop"], row["variety"])
         physical = sum(value for lot in lots if (value := _converted(lot, row["unit"])) is not None)
-        packages = [value for lot in lots if (value := _converted(lot, row["unit"], "package_size")) is not None and value > 0]
-        package_size = min(packages) if packages else None
+        package_size = _package_size_for_lots(lots, row["unit"])
+        allocation = _allocate_lots(lots, [{"sowing_date": p["sowing_date"], "required_quantity": p["reserved_quantity"]} for p in row["plans"]], row["unit"])
         reserved = round(row["reserved_quantity"], 2)
-        free = physical - reserved
-        shortage = max(0.0, -free)
+        free = allocation["available"] - reserved
+        shortage = allocation["shortage"]
         package_count = math.ceil(shortage / package_size) if shortage and package_size else 0
         supplier_hint = next((lot.get("supplier") for lot in lots if lot.get("supplier")), None)
         status = "ORDER" if shortage > 0 else ("LOW_STOCK" if free <= reserved * 0.2 else "OK")

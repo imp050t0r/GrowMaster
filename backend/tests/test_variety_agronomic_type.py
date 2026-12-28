@@ -145,3 +145,39 @@ def test_every_seed_view_returns_the_type_and_leaves_lots_alone(db, farm, tmp_pa
     assert order.status_code == 201, order.text
     assert get("/api/seed-inventory/purchase-orders/open")["orders"][0]["agronomic_type"] == "Hrastov list bordo"
     assert inventory.read_bytes() == original
+
+
+def test_reservations_and_drafts_match_the_forecast(db, farm, tmp_path, monkeypatch):
+    lettuce, red, bed = farm
+    today = date.today()
+
+    def plan(days, transplant=None):
+        db.add(CropPlan(farm_id=1, series_id=f"s{days}", bed_id=bed.id, crop_id=lettuce.id, variety_id=red.id,
+                        sowing_date=today + timedelta(days=days), transplant_date=transplant,
+                        expected_harvest_date=today + timedelta(days=days + 50), expected_yield_kg=1, status="planned"))
+
+    plan(5)
+    plan(20)
+    plan(6, transplant=today + timedelta(days=30))
+    db.commit()
+    # Good for the first sowing only, so the second one (2 g/m2 x 10 m2 + 5 %) needs an order.
+    lots = [{"id": 1, "crop": "Solata", "variety": "Red Saladbowl", "unit": "g", "quantity": 500, "package_size": 5,
+             "expiry_date": str(today + timedelta(days=10))}]
+    inventory = tmp_path / "seed.json"
+    inventory.write_text(json.dumps({"schema_version": 1, "next_id": 2, "lots": lots}), encoding="utf-8")
+    monkeypatch.setenv("GROWMASTER_SEED_INVENTORY_FILE", str(inventory))
+
+    app = FastAPI()
+    app.include_router(forecast_router)
+    app.include_router(ops_router)
+    app.dependency_overrides[get_db] = lambda: db
+    client = TestClient(app)
+    forecast = client.get("/api/seed-inventory/forecast").json()["items"]
+    reserved = client.get("/api/seed-inventory/reservations").json()["items"]
+    drafts = client.get("/api/seed-inventory/purchase-drafts").json()["drafts"]
+    fields = ("shortage", "package_size", "packages_to_order", "order_quantity")
+    for rows in (forecast, reserved, drafts):
+        assert [[row[field] for field in fields] for row in rows] == [[21, 5, 5, 25]]
+    assert (forecast[0]["required_quantity"], forecast[0]["status"]) == (42, "ORDER")
+    assert (reserved[0]["reserved_quantity"], reserved[0]["status"]) == (42, "ORDER")
+    assert (reserved[0]["physical_quantity"], reserved[0]["free_quantity"]) == (500, -21)
