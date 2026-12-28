@@ -33,6 +33,7 @@ DAILY_BACKUP_PATTERN = re.compile(
     r"^growmaster-daily-(\d{8})-[0-9a-f]{8}\.json$"
 )
 VARIETY_OPTIONAL_COLUMNS = {
+    "agronomic_type",
     "composition",
     "source_name",
     "source_url",

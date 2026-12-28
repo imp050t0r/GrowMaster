@@ -122,7 +122,7 @@ def nursery_seed_forecast(
     lots = list_lots(plan.crop.name, plan.variety.name)
     allocation = _allocate_lots(lots, [{"sowing_date": plan.sowing_date, "required_quantity": required}], "seeds")
     shortage = int(allocation["shortage"])
-    return {"crop_plan_id": plan.id, "bed": plan.bed.name, "crop": plan.crop.name, "variety": plan.variety.name,
+    return {"crop_plan_id": plan.id, "bed": plan.bed.name, "crop": plan.crop.name, "variety": plan.variety.name, "agronomic_type": plan.variety.agronomic_type,
             "sowing_date": plan.sowing_date, "transplant_date": plan.transplant_date,
             "target_plants": target_plants, "germination_pct": germination_pct,
             "nursery_survival_pct": nursery_survival_pct, "reserve_pct": reserve_pct,
@@ -180,6 +180,7 @@ def seed_inventory_forecast(
                     "crop_plan_id": plan.id,
                     "crop": plan.crop.name,
                     "variety": plan.variety.name,
+                    "agronomic_type": plan.variety.agronomic_type,
                     "sowing_date": plan.sowing_date,
                     "status": "missing_seed_rate",
                     "message": "Načrt presajanja: uporabi izračun Seme za sadike; potreba ni vključena v gramovsko napoved." if plan.transplant_date else "Za neposredno setev manjka veljavna norma. Potreba ni vključena v skupno količino.",
@@ -201,6 +202,7 @@ def seed_inventory_forecast(
             {
                 "crop": plan.crop.name,
                 "variety": plan.variety.name,
+                "agronomic_type": plan.variety.agronomic_type,
                 "unit": "g",
                 "required_quantity": 0.0,
                 "plans": [],

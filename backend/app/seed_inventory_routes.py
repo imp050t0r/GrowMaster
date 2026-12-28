@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
+from app.agronomic_types import agronomic_type_lookup
+from app.database import get_db
 from app.mix_recipes import BABY_LEAF_MIX_RECIPES, calculate_mix_seed_requirements
 from app.mix_seed_inventory import consume_mix_from_inventory, plan_mix_against_inventory
 from app.seed_inventory_link import planting_consumption_status
@@ -55,9 +58,10 @@ class MixInventoryRequest(BaseModel):
 
 
 @router.get("/api/seed-inventory")
-def seed_inventory(crop: str | None = None, variety: str | None = None) -> dict:
+def seed_inventory(crop: str | None = None, variety: str | None = None, db: Session = Depends(get_db)) -> dict:
     payload = load_inventory()
-    lots = list_lots(crop, variety)
+    type_of = agronomic_type_lookup(db)
+    lots = [{**lot, "agronomic_type": type_of(lot["crop"], lot.get("variety"))} for lot in list_lots(crop, variety)]
     return {"path": str(inventory_path()), "schema_version": payload.get("schema_version"), "lot_count": len(lots), "lots": lots}
 
 

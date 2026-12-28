@@ -291,6 +291,12 @@ def add_farm_target_market(connection: Connection) -> None:
         connection.execute(text("ALTER TABLE farms ADD COLUMN target_market VARCHAR(30)"))
 
 
+def add_variety_agronomic_type(connection: Connection) -> None:
+    """Optional type beside the cultivar name; startup seeding fills the known ones."""
+    if "agronomic_type" not in {column["name"] for column in inspect(connection).get_columns("varieties")}:
+        connection.execute(text("ALTER TABLE varieties ADD COLUMN agronomic_type VARCHAR(120)"))
+
+
 MIGRATIONS = (
     Migration("0001_current_schema", create_current_schema),
     Migration("0002_authentication", create_authentication_schema),
@@ -317,6 +323,7 @@ MIGRATIONS = (
     Migration("0023_bed_location_past_crops", add_bed_location_and_past_crops),
     Migration("0024_farm_target_market", add_farm_target_market),
     Migration("0025_irrigation_hydraulics", add_irrigation_hydraulics),
+    Migration("0026_variety_agronomic_type", add_variety_agronomic_type),
 )
 
 

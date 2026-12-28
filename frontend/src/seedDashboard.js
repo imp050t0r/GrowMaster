@@ -1,3 +1,4 @@
+import { plantText } from "./plantLabel";
 import { apiRequest } from "./platform";
 
 const STYLE_ID = "gm-seed-dashboard-style";
@@ -42,6 +43,7 @@ function flattenPlans(data) {
         ...plan,
         crop: item.crop,
         variety: item.variety,
+        agronomic_type: item.agronomic_type,
         status: item.status,
         available_quantity: item.available_quantity,
         remaining_after_plan: item.remaining_after_plan,
@@ -66,7 +68,7 @@ function renderCard(card, data) {
       <div class="gm-seed-dash-metric low"><span>Nizka zaloga</span><strong>${Number(summary.low_stock || 0)}</strong></div>
       <div class="gm-seed-dash-metric order"><span>Za naročiti</span><strong>${Number(summary.order || 0)}</strong></div>
     </div>
-    ${plans.length ? `<div class="gm-seed-dash-list">${plans.slice(0, 6).map((plan) => `<div class="gm-seed-dash-row"><div class="gm-seed-dash-date">${esc(shortDate(plan.sowing_date))}</div><div class="gm-seed-dash-main"><strong>${esc(plan.crop)} · ${esc(plan.variety)}</strong><small>Gredica ${esc(plan.bed)} · ${n(plan.required_quantity, 2)} ${esc(plan.unit)} potrebno</small></div><div class="gm-seed-dash-status ${esc(plan.status)}">${esc(label(plan.status))}</div></div>`).join("")}</div>` : `<div class="gm-seed-dash-empty">V naslednjih 14 dneh ni planiranih setev z izračunano potrebo po semenu.</div>`}
+    ${plans.length ? `<div class="gm-seed-dash-list">${plans.slice(0, 6).map((plan) => `<div class="gm-seed-dash-row"><div class="gm-seed-dash-date">${esc(shortDate(plan.sowing_date))}</div><div class="gm-seed-dash-main"><strong>${esc(plantText(plan))}</strong><small>Gredica ${esc(plan.bed)} · ${n(plan.required_quantity, 2)} ${esc(plan.unit)} potrebno</small></div><div class="gm-seed-dash-status ${esc(plan.status)}">${esc(label(plan.status))}</div></div>`).join("")}</div>` : `<div class="gm-seed-dash-empty">V naslednjih 14 dneh ni planiranih setev z izračunano potrebo po semenu.</div>`}
     ${plans.length > 6 ? `<div class="gm-seed-dash-warning">Še ${plans.length - 6} setev je prikazanih v Seed Centerju.</div>` : ""}
     ${warnings.length ? `<div class="gm-seed-dash-warning">⚠ ${warnings.length} planiranih setev nima dovolj podatkov za zanesljiv izračun količine semena.</div>` : ""}
   `;

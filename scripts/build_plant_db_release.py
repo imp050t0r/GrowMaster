@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
+from app.agronomic_types import agronomic_type_for  # noqa: E402
 from app.maturity import estimated_seasonal_days  # noqa: E402
 from app.eu_leafy_crops import EU_LEAFY_CROPS  # noqa: E402
 from app.eu_chard_crops import EU_CHARD_CROPS  # noqa: E402
@@ -55,8 +56,11 @@ def build_crops() -> dict:
             if item.get(field):
                 group[field] = item[field]
         seasonal = estimated_seasonal_days(item["days"])
+        agronomic_type = agronomic_type_for(item["crop"], item["name"])
         group["varieties"].append({
-            "name": item["name"], "days_to_harvest": item["days"],
+            "name": item["name"],
+            **({"agronomic_type": agronomic_type} if agronomic_type else {}),
+            "days_to_harvest": item["days"],
             "days_spring": seasonal["spring"], "days_summer": seasonal["summer"],
             "days_autumn": seasonal["autumn"], "days_winter": seasonal["winter"],
             "composition": None,
