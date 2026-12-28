@@ -10,6 +10,7 @@
   <link rel="icon" href="/icons/growmaster-192.png" />
   <link rel="stylesheet" href="/pos.css" />
   <style>
+    .secondary.refused{background:#8a3c20;color:#fff;border-color:#8a3c20}.secondary.refused[hidden]{display:none}
     .mode-active{background:#143c2f!important;color:#fff!important;border-color:#143c2f!important}
     .write-off-reason{display:block;margin-top:14px;font-size:.85rem;font-weight:800;color:#5e7067}
     .write-off-reason select{display:block;width:100%;min-height:48px;margin-top:6px;border:1px solid #cbd7d0;border-radius:12px;padding:0 12px;background:#fff;font-size:1rem}
@@ -40,6 +41,7 @@
       <button id="unitsOpen" type="button" class="secondary">ENOTE</button>
       <button id="stocktakeOpen" type="button" class="secondary">INVENTURA</button>
       <button id="pickupOpen" type="button" class="secondary">PREVZEMI</button>
+      <button id="refusedOpen" type="button" class="secondary refused" hidden>ZAVRNJENO</button>
       <button id="refresh" type="button" class="secondary">OSVEŽI</button>
       <a class="secondary link-button" href="/">GROWMASTER</a>
     </section>

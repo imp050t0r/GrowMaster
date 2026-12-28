@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from app.mix_recipes import calculate_mix_seed_requirements
-from app.seed_inventory_service import convert_quantity, load_inventory, save_inventory
+from app.seed_inventory_service import changes_inventory, convert_quantity, load_inventory, save_inventory
 
 
 def _matching_lots(payload: dict, crop: str) -> list[dict]:
@@ -115,6 +115,7 @@ def plan_mix_against_inventory(
     }
 
 
+@changes_inventory
 def consume_mix_from_inventory(
     recipe_id: str,
     width_m: float,

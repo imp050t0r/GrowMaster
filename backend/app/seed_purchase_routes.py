@@ -59,10 +59,11 @@ def _load_order(db: Session, order_id: int) -> PurchaseOrder | None:
             selectinload(PurchaseOrder.supplier),
             selectinload(PurchaseOrder.items).selectinload(PurchaseOrderItem.supply_item),
         )
+        .with_for_update()
     )
 
 
-def _seed_marker(order: PurchaseOrder) -> tuple[str, str, str] | None:
+def seed_marker(order: PurchaseOrder) -> tuple[str, str, str] | None:
     marker = next(
         (
             line
@@ -255,7 +256,7 @@ def open_seed_purchase_orders(db: Session = Depends(get_db)) -> dict:
     ).all()
     result = []
     for order in orders:
-        marker = _seed_marker(order)
+        marker = seed_marker(order)
         if marker is None:
             continue
         crop, variety, unit = marker
@@ -288,7 +289,7 @@ def receive_seed_purchase_order(order_id: int, body: SeedPurchaseReceive, db: Se
         raise HTTPException(status_code=409, detail="Naročilo je že prevzeto.")
     if order.status == "cancelled":
         raise HTTPException(status_code=409, detail="Preklicanega naročila ni mogoče prevzeti.")
-    marker = _seed_marker(order)
+    marker = seed_marker(order)
     if marker is None:
         raise HTTPException(status_code=409, detail="Naročilo nima GrowMaster seed metadata oznake.")
     crop, variety, unit = marker

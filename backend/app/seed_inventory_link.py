@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session
 
 from app.models import Bed, Crop, Planting, Variety
 from app.seed_inventory_service import (
+    changes_inventory,
     convert_quantity,
+    inventory_lock,
     load_inventory,
     save_inventory,
 )
@@ -93,6 +95,7 @@ def _requirement_for_planting(bed: Bed, crop: Crop, variety: Variety) -> dict:
     }
 
 
+@changes_inventory
 def consume_for_planting(session: Session, planting_id: int) -> dict:
     payload = load_inventory()
     payload.setdefault("planting_consumptions", [])
@@ -224,13 +227,14 @@ def register_seed_inventory_hooks() -> None:
             try:
                 consume_for_planting(session, int(planting.id))
             except Exception as exc:  # recorded for diagnosis; planting itself remains valid
-                payload = load_inventory()
-                payload.setdefault("planting_consumptions", []).append({
-                    "planting_id": int(planting.id),
-                    "status": "error",
-                    "message": str(exc),
-                    "created_at": _now(),
-                })
-                save_inventory(payload)
+                with inventory_lock:
+                    payload = load_inventory()
+                    payload.setdefault("planting_consumptions", []).append({
+                        "planting_id": int(planting.id),
+                        "status": "error",
+                        "message": str(exc),
+                        "created_at": _now(),
+                    })
+                    save_inventory(payload)
 
     register_seed_inventory_hooks._registered = True
