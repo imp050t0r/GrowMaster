@@ -4,13 +4,26 @@ import json
 import math
 import os
 from datetime import date, datetime
+from functools import wraps
 from pathlib import Path
+from threading import RLock
 from typing import Any
 
 
 SCHEMA_VERSION = 1
 INVENTORY_FILENAME = "growmaster-seed-inventory.json"
 VALID_UNITS = {"g", "seeds", "pellets"}
+# Hold from load to save. shortcut: covers one server process, use a file lock if uvicorn gets more workers.
+inventory_lock = RLock()
+
+
+def changes_inventory(function):
+    @wraps(function)
+    def locked(*args, **kwargs):
+        with inventory_lock:
+            return function(*args, **kwargs)
+
+    return locked
 
 
 def inventory_path() -> Path:
@@ -73,6 +86,7 @@ def convert_quantity(quantity: float, from_unit: str, to_unit: str, thousand_see
     return count
 
 
+@changes_inventory
 def create_lot(data: dict[str, Any]) -> dict:
     payload = load_inventory()
     unit = normalize_unit(str(data["unit"]))
@@ -124,6 +138,7 @@ def find_lot(lot_id: int) -> tuple[dict, dict]:
     raise KeyError(lot_id)
 
 
+@changes_inventory
 def adjust_lot(lot_id: int, quantity: float, unit: str, reason: str, reference: str | None = None) -> dict:
     payload, lot = find_lot(lot_id)
     delta = convert_quantity(float(quantity), unit, lot["unit"], lot.get("thousand_seed_weight_g"))

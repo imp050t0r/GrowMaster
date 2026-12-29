@@ -180,6 +180,7 @@ from app.schemas import (
 )
 from app.seed import DEMO_FARM_NAME, seed_database
 from app.seed_inventory_service import stocked_varieties
+from app.seed_purchase_routes import seed_marker
 from app.harvest_profiles import default_harvest_profile
 from app.invoice_pdf import build_invoice_pdf
 
@@ -3387,18 +3388,15 @@ def list_sales(db: Session = Depends(get_db)) -> list[dict]:
 
 @app.post("/api/sales", status_code=status.HTTP_201_CREATED)
 def create_sale(payload: SaleCreate, db: Session = Depends(get_db)) -> dict:
+    lock_harvests(db, [payload.harvest_id])
     harvest = db.scalar(
         select(Harvest)
         .where(Harvest.id == payload.harvest_id, Harvest.farm_id == DEFAULT_FARM_ID)
-        .options(selectinload(Harvest.sales), selectinload(Harvest.bed))
+        .options(selectinload(Harvest.bed))
     )
     if harvest is None:
         raise HTTPException(status_code=404, detail="Žetev ne obstaja.")
-    already_sold = sum(sale.quantity_kg for sale in harvest.sales)
-    already_written_off = written_off_quantity(db, harvest.id)
-    reserved = reserved_quantity(db, harvest.id)
-    returned_to_stock = returned_to_stock_quantity(db, harvest.id)
-    if round(already_sold + already_written_off + reserved + payload.quantity_kg - returned_to_stock - inventory_adjustment_quantity(db, harvest.id), 6) > round(harvest.quantity_kg, 6):
+    if payload.quantity_kg > round(available_quantity(db, harvest), 6):
         raise HTTPException(
             status_code=409,
             detail="Prodana količina posega v prodano ali rezervirano zalogo žetve.",
@@ -3473,6 +3471,27 @@ def economics_by_bed(db: Session = Depends(get_db)) -> list[dict]:
             }
         )
     return result
+
+
+def lock_harvests(db: Session, harvest_ids: list[int]) -> None:
+    """Make overlapping stock changes wait, so each one checks stock that is still true."""
+    db.execute(
+        select(Harvest.id).where(Harvest.id.in_(harvest_ids)).order_by(Harvest.id).with_for_update()
+    )
+
+
+def physical_quantity(db: Session, harvest: Harvest) -> float:
+    return (
+        harvest.quantity_kg
+        - sold_quantity(db, harvest.id)
+        + returned_to_stock_quantity(db, harvest.id)
+        + inventory_adjustment_quantity(db, harvest.id)
+        - written_off_quantity(db, harvest.id)
+    )
+
+
+def available_quantity(db: Session, harvest: Harvest) -> float:
+    return physical_quantity(db, harvest) - reserved_quantity(db, harvest.id)
 
 
 def reserved_quantity(db: Session, harvest_id: int, exclude_order_id: int | None = None) -> float:
@@ -3767,12 +3786,13 @@ def create_product_unit(payload: ProductUnitCreate, db: Session = Depends(get_db
 
 @app.post("/api/inventory-adjustments", status_code=status.HTTP_201_CREATED)
 def create_inventory_adjustment(payload: InventoryAdjustmentCreate, db: Session = Depends(get_db)) -> dict:
+    lock_harvests(db, [payload.harvest_id])
     if payload.client_event_id:
         existing = db.scalar(select(InventoryAdjustment).where(InventoryAdjustment.farm_id == DEFAULT_FARM_ID, InventoryAdjustment.client_event_id == payload.client_event_id))
         if existing: return {"message": "Inventura je bila že knjižena.", "already_recorded": True, "id": existing.id, "difference_kg": existing.difference_kg}
     harvest = db.get(Harvest, payload.harvest_id)
     if harvest is None or harvest.farm_id != DEFAULT_FARM_ID: raise HTTPException(status_code=404, detail="Žetev ne obstaja.")
-    expected = max(0.0, harvest.quantity_kg - sold_quantity(db, harvest.id) + returned_to_stock_quantity(db, harvest.id) + inventory_adjustment_quantity(db, harvest.id) - written_off_quantity(db, harvest.id) - reserved_quantity(db, harvest.id))
+    expected = max(0.0, available_quantity(db, harvest))
     adjustment = InventoryAdjustment(farm_id=DEFAULT_FARM_ID, harvest_id=harvest.id, adjustment_date=payload.adjustment_date, expected_kg=expected, counted_kg=payload.counted_kg, difference_kg=payload.counted_kg - expected, reason=payload.reason, notes=payload.notes, client_event_id=payload.client_event_id, device_id=payload.device_id)
     db.add(adjustment); db.commit(); db.refresh(adjustment)
     return {"message": "Inventura je knjižena in zaloga usklajena.", "already_recorded": False, "id": adjustment.id, "expected_kg": round(expected, 3), "counted_kg": round(payload.counted_kg, 3), "difference_kg": round(adjustment.difference_kg, 3)}
@@ -3854,6 +3874,7 @@ def create_order(payload: OrderCreate, db: Session = Depends(get_db)) -> dict:
     harvest_ids = [item.harvest_id for item in payload.items]
     if len(harvest_ids) != len(set(harvest_ids)):
         raise HTTPException(status_code=422, detail="Ista žetev je lahko v naročilu navedena samo enkrat.")
+    lock_harvests(db, harvest_ids)
 
     harvests = {
         harvest.id: harvest
@@ -3869,7 +3890,7 @@ def create_order(payload: OrderCreate, db: Session = Depends(get_db)) -> dict:
         harvest = harvests[item.harvest_id]
         if harvest.quality == "waste":
             raise HTTPException(status_code=409, detail="Odpadne kakovosti ni mogoče rezervirati za prodajo.")
-        available = harvest.quantity_kg - sold_quantity(db, harvest.id) + returned_to_stock_quantity(db, harvest.id) + inventory_adjustment_quantity(db, harvest.id) - written_off_quantity(db, harvest.id) - reserved_quantity(db, harvest.id)
+        available = available_quantity(db, harvest)
         if item.quantity_kg > round(available, 6):
             raise HTTPException(
                 status_code=409,
@@ -3908,6 +3929,7 @@ def update_order_status(
         select(Order)
         .where(Order.id == order_id, Order.farm_id == DEFAULT_FARM_ID)
         .options(*order_load_options())
+        .with_for_update()
     )
     if order is None:
         raise HTTPException(status_code=404, detail="Naročilo ne obstaja.")
@@ -3915,8 +3937,9 @@ def update_order_status(
         raise HTTPException(status_code=409, detail="Zaključeno ali preklicano naročilo se ne more več spremeniti.")
 
     if payload.status == "fulfilled":
+        lock_harvests(db, [item.harvest_id for item in order.items])
         for item in order.items:
-            available_physical = item.harvest.quantity_kg - sold_quantity(db, item.harvest_id) + returned_to_stock_quantity(db, item.harvest_id) + inventory_adjustment_quantity(db, item.harvest_id) - written_off_quantity(db, item.harvest_id)
+            available_physical = physical_quantity(db, item.harvest)
             if item.quantity_kg > round(available_physical, 6):
                 raise HTTPException(status_code=409, detail="Zaloga ne zadošča za zaključek naročila.")
             db.add(
@@ -3943,6 +3966,7 @@ def pos_fulfill_order(order_id: int, payload: PosPickupCreate, db: Session = Dep
     order = db.scalar(select(Order).where(Order.id == order_id, Order.farm_id == DEFAULT_FARM_ID).options(*order_load_options()).with_for_update())
     if order is None: raise HTTPException(status_code=404, detail="Naročilo ne obstaja.")
     if order.status != "confirmed": raise HTTPException(status_code=409, detail="Naročilo ni več odprto za prevzem.")
+    lock_harvests(db, [item.harvest_id for item in order.items])
     ensure_business_day_open(db, date.today())
     retail_sale = RetailSale(farm_id=DEFAULT_FARM_ID, customer_id=order.customer_id, sale_date=date.today(), payment_method=payload.payment_method, notes=f"POS prevzem naročila {order.id}", client_event_id=payload.client_event_id, device_id=payload.device_id)
     retail_sale.items = [RetailSaleItem(harvest_id=i.harvest_id, quantity_kg=i.quantity_kg, price_per_kg_eur=i.price_per_kg_eur, sale_unit="kg") for i in order.items]
@@ -4408,7 +4432,7 @@ def planning_forecast(
     rows = []
     for crop in crops:
         current_stock = sum(
-            max(0.0, harvest.quantity_kg - sold_quantity(db, harvest.id) + returned_to_stock_quantity(db, harvest.id) + inventory_adjustment_quantity(db, harvest.id) - written_off_quantity(db, harvest.id))
+            max(0.0, physical_quantity(db, harvest))
             for harvest in harvests
             if harvest.planting.crop_id == crop.id
         )
@@ -5410,10 +5434,10 @@ def create_inventory_write_off(
     payload: InventoryWriteOffCreate,
     db: Session = Depends(get_db),
 ) -> dict:
-    ensure_business_day_open(db, payload.write_off_date)
     harvest_ids = [item.harvest_id for item in payload.items]
     if len(harvest_ids) != len(set(harvest_ids)):
         raise HTTPException(status_code=422, detail="Ista žetev je lahko v odpisu navedena samo enkrat.")
+    lock_harvests(db, harvest_ids)  # Before the lookup: a repeated event must find the first one.
 
     if payload.client_event_id:
         existing = db.scalars(
@@ -5431,6 +5455,7 @@ def create_inventory_write_off(
                 "already_recorded": True,
                 "items": [serialize_inventory_write_off(item) for item in existing],
             }
+    ensure_business_day_open(db, payload.write_off_date)
 
     harvests = {
         harvest.id: harvest
@@ -5438,7 +5463,6 @@ def create_inventory_write_off(
             select(Harvest)
             .where(Harvest.id.in_(harvest_ids), Harvest.farm_id == DEFAULT_FARM_ID)
             .options(selectinload(Harvest.bed))
-            .with_for_update()
         ).all()
     }
     if len(harvests) != len(harvest_ids):
@@ -5446,14 +5470,7 @@ def create_inventory_write_off(
 
     for requested in payload.items:
         harvest = harvests[requested.harvest_id]
-        available = (
-            harvest.quantity_kg
-            - sold_quantity(db, harvest.id)
-            - written_off_quantity(db, harvest.id)
-            + returned_to_stock_quantity(db, harvest.id)
-            + inventory_adjustment_quantity(db, harvest.id)
-            - reserved_quantity(db, harvest.id)
-        )
+        available = available_quantity(db, harvest)
         if requested.quantity_kg > round(available, 6):
             raise HTTPException(
                 status_code=409,
@@ -5572,7 +5589,10 @@ def create_retail_return(
     payload: RetailReturnCreate,
     db: Session = Depends(get_db),
 ) -> dict:
-    ensure_business_day_open(db, payload.return_date)
+    item_ids = [item.retail_sale_item_id for item in payload.items]
+    db.execute(
+        select(RetailSaleItem.id).where(RetailSaleItem.id.in_(item_ids)).order_by(RetailSaleItem.id).with_for_update()
+    )
     if payload.client_event_id:
         existing = db.scalar(
             select(RetailReturn)
@@ -5588,8 +5608,8 @@ def create_retail_return(
                 "already_recorded": True,
                 **serialize_retail_return(existing),
             }
+    ensure_business_day_open(db, payload.return_date)
 
-    item_ids = [item.retail_sale_item_id for item in payload.items]
     if len(item_ids) != len(set(item_ids)):
         raise HTTPException(status_code=422, detail="Ista prodajna postavka je lahko navedena samo enkrat.")
     sale_items = {
@@ -5601,7 +5621,6 @@ def create_retail_return(
                 selectinload(RetailSaleItem.retail_sale).selectinload(RetailSale.invoice),
                 selectinload(RetailSaleItem.return_items),
             )
-            .with_for_update()
         ).all()
     }
     if len(sale_items) != len(item_ids):
@@ -5686,6 +5705,8 @@ def create_retail_sale(
     payload: RetailSaleCreate,
     db: Session = Depends(get_db),
 ) -> dict:
+    harvest_ids = [item.harvest_id for item in payload.items]
+    lock_harvests(db, harvest_ids)  # Before the lookup: a repeated event must find the first one.
     if payload.client_event_id:
         existing = db.scalar(select(RetailSale).where(RetailSale.farm_id == DEFAULT_FARM_ID, RetailSale.client_event_id == payload.client_event_id).options(*retail_sale_options()))
         if existing:
@@ -5703,7 +5724,6 @@ def create_retail_sale(
         )
         if customer is None:
             raise HTTPException(status_code=404, detail="Kupec ne obstaja.")
-    harvest_ids = [item.harvest_id for item in payload.items]
     if len(harvest_ids) != len(set(harvest_ids)):
         raise HTTPException(status_code=422, detail="Ista žetev je lahko navedena samo enkrat.")
     harvests = {
@@ -5724,7 +5744,7 @@ def create_retail_sale(
         harvest = harvests[item.harvest_id]
         if harvest.quality == "waste":
             raise HTTPException(status_code=409, detail="Odpadne kakovosti ni mogoče prodati.")
-        available = harvest.quantity_kg - sold_quantity(db, harvest.id) + returned_to_stock_quantity(db, harvest.id) + inventory_adjustment_quantity(db, harvest.id) - written_off_quantity(db, harvest.id) - reserved_quantity(db, harvest.id)
+        available = available_quantity(db, harvest)
         if item.quantity_kg > round(available, 6):
             raise HTTPException(
                 status_code=409,
@@ -7168,6 +7188,11 @@ def receive_purchase_order(
         raise HTTPException(
             status_code=422,
             detail="Datum prevzema ne sme biti pred datumom naročila.",
+        )
+    if seed_marker(purchase_order):
+        raise HTTPException(
+            status_code=409,
+            detail="To je naročilo semena. Prevzemite ga v Seed Centru z gumbom PREVZEM SEMENA, da nastane semenska serija.",
         )
     for item in purchase_order.items:
         item.supply_item.stock_quantity = round(

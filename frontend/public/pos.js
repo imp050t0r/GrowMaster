@@ -1,6 +1,8 @@
 (() => {
   const INVENTORY_KEY = "growmaster:pos:inventory";
   const QUEUE_KEY = "growmaster:pos:queue";
+  const REFUSED_KEY = "growmaster:pos:refused";
+  const REFUSED_STATUSES = [400, 404, 409, 422]; // Resending unchanged cannot succeed; everything else is retried.
   const SALES_KEY = "growmaster:pos:recent-sales";
   const SERVER_URL_KEY = "growmaster:server-url";
   const SESSION_TOKEN_KEY = "growmaster:mobile-session";
@@ -11,6 +13,7 @@
   const state = {
     inventory: readJson(INVENTORY_KEY, []),
     queue: readJson(QUEUE_KEY, []),
+    refused: readJson(REFUSED_KEY, []),
     recentSales: readJson(SALES_KEY, []),
     cart: [],
     selectedHarvestId: null,
@@ -35,7 +38,7 @@
     dayCloseOpen: document.getElementById("dayCloseOpen"), dayDialog: document.getElementById("dayDialog"), dayCloseX: document.getElementById("dayCloseX"),
     openingCash: document.getElementById("openingCash"), countedCash: document.getElementById("countedCash"), dayNotes: document.getElementById("dayNotes"),
     daySummary: document.getElementById("daySummary"), dayRefresh: document.getElementById("dayRefresh"), dayConfirm: document.getElementById("dayConfirm"),
-    historyOpen: document.getElementById("historyOpen"), unitsOpen: document.getElementById("unitsOpen"), stocktakeOpen: document.getElementById("stocktakeOpen"), pickupOpen: document.getElementById("pickupOpen"),
+    historyOpen: document.getElementById("historyOpen"), unitsOpen: document.getElementById("unitsOpen"), stocktakeOpen: document.getElementById("stocktakeOpen"), pickupOpen: document.getElementById("pickupOpen"), refusedOpen: document.getElementById("refusedOpen"),
     workDialog: document.getElementById("workDialog"), workTitle: document.getElementById("workTitle"), workBody: document.getElementById("workBody"), workClose: document.getElementById("workClose"),
   };
 
@@ -57,7 +60,7 @@
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       const detail = data.detail;
-      throw new Error(typeof detail === "string" ? detail : detail?.message || "Povezava z GrowMasterjem ni uspela.");
+      throw Object.assign(new Error(typeof detail === "string" ? detail : detail?.message || "Povezava z GrowMasterjem ni uspela."), { status: response.status });
     }
     return data;
   }
@@ -226,6 +229,8 @@
     els.connection.textContent = online ? "● POVEZANO" : "● BREZ POVEZAVE";
     els.connection.className = `pill ${online ? "online" : "offline"}`;
     els.syncState.textContent = state.syncing ? "sinhroniziram…" : `${state.queue.length} čaka`;
+    els.refusedOpen.hidden = !state.refused.length;
+    els.refusedOpen.textContent = `ZAVRNJENO (${state.refused.length})`;
   }
   function renderAll() { renderProducts(); renderCart(); renderStatus(); }
 
@@ -294,35 +299,80 @@
     state.mode = mode; state.cart = []; state.selectedHarvestId = null; state.selectedReturnItemId = null; renderAll();
   }
 
+  function sendEvent(event) {
+    if (event.type === "write_off") {
+      return api("/api/inventory-write-offs", {
+        method: "POST",
+        body: JSON.stringify({ write_off_date: event.write_off_date, reason: event.reason, client_event_id: event.id, device_id: deviceId, notes: `POS:${event.id}`, items: event.items }),
+      });
+    }
+    if (event.type === "return") {
+      return api("/api/retail-returns", {
+        method: "POST",
+        body: JSON.stringify({ return_date: event.return_date, reason: event.reason, client_event_id: event.id, device_id: deviceId, notes: `POS:${event.id}`, items: event.items }),
+      });
+    }
+    return api("/api/retail-sales", {
+      method: "POST",
+      body: JSON.stringify({ sale_date: event.sale_date, payment_method: event.payment_method, customer_id: null, client_event_id: event.id, device_id: event.device_id || deviceId, notes: `POS:${event.id}`, items: event.items }),
+    });
+  }
+
   async function syncQueue() {
     if (state.syncing || !navigator.onLine || !state.queue.length) { renderStatus(); return; }
     state.syncing = true; renderStatus();
     try {
+      let refusal = "";
       while (state.queue.length && navigator.onLine) {
         const event = state.queue[0];
-        if (event.type === "write_off") {
-          await api("/api/inventory-write-offs", {
-            method: "POST",
-            body: JSON.stringify({ write_off_date: event.write_off_date, reason: event.reason, client_event_id: event.id, device_id: deviceId, notes: `POS:${event.id}`, items: event.items }),
-          });
-        } else if (event.type === "return") {
-          await api("/api/retail-returns", {
-            method: "POST",
-            body: JSON.stringify({ return_date: event.return_date, reason: event.reason, client_event_id: event.id, device_id: deviceId, notes: `POS:${event.id}`, items: event.items }),
-          });
-        } else {
-          await api("/api/retail-sales", {
-            method: "POST",
-            body: JSON.stringify({ sale_date: event.sale_date, payment_method: event.payment_method, customer_id: null, client_event_id: event.id, device_id: event.device_id || deviceId, notes: `POS:${event.id}`, items: event.items }),
-          });
+        try { await sendEvent(event); }
+        catch (error) {
+          if (!REFUSED_STATUSES.includes(error.status)) throw error;
+          refusal = error.message;
+          state.refused.push({ ...event, error: error.message }); saveJson(REFUSED_KEY, state.refused);
         }
         state.queue.shift(); saveJson(QUEUE_KEY, state.queue);
       }
       await refreshInventory();
-      if (!state.queue.length) showMessage("Prodaja, denarni tok in zaloga so sinhronizirani z GrowMasterjem.", "success");
+      if (refusal) showMessage(`GrowMaster je zavrnil dogodek: ${refusal} Odpri ZAVRNJENO.`, "error");
+      else if (!state.queue.length) showMessage("Prodaja, denarni tok in zaloga so sinhronizirani z GrowMasterjem.", "success");
     } catch (error) {
       showMessage(`Sinhronizacija čaka: ${error.message}`, "error");
     } finally { state.syncing = false; renderAll(); }
+  }
+
+  function describeRefused(event) {
+    const saleItems = state.recentSales.flatMap(sale => sale.items);
+    const lines = event.items.map(x => {
+      const source = x.harvest_id ? state.inventory.find(i => i.harvest_id === x.harvest_id) : saleItems.find(i => i.id === x.retail_sale_item_id);
+      const name = source ? `${source.crop} ${source.variety || ""}`.trim() : x.harvest_id ? `Žetev ${x.harvest_id}` : `Prodajna postavka ${x.retail_sale_item_id}`;
+      return `${name} · ${qty(x.quantity_kg)}`;
+    });
+    if (event.type === "write_off") return { title: `${event.write_off_date} · ODPIS`, lines };
+    if (event.type === "return") return { title: `${event.return_date} · VRAČILO`, lines };
+    const total = event.items.reduce((sum, x) => sum + x.quantity_kg * x.price_per_kg_eur, 0);
+    return { title: `${event.sale_date} · PRODAJA · ${event.payment_method === "cash" ? "gotovina" : "kartica"} · ${money(total)}`, lines };
+  }
+
+  function showRefused() {
+    const cards = state.refused.map(event => {
+      const { title, lines } = describeRefused(event);
+      return `<div class="day-card"><span>${escapeHtml(title)}</span>${lines.map(line => `<div>${escapeHtml(line)}</div>`).join("")}<p>${escapeHtml(event.error)}</p><div class="day-actions"><button type="button" data-refused-retry="${escapeHtml(event.id)}">POSKUSI ZNOVA</button><button type="button" data-refused-remove="${escapeHtml(event.id)}">ODSTRANI</button></div></div>`;
+    }).join("");
+    openWork("Zavrnjeni dogodki", `<p>Ti dogodki so samo na tej napravi in NISO v GrowMasterju. Odpravi vzrok in poskusi znova ali jih vnesi ročno in nato odstrani.</p>${cards}`);
+    els.workBody.querySelectorAll("[data-refused-retry]").forEach(button => button.onclick = async () => { retryRefused(button.dataset.refusedRetry); els.workDialog.close(); await syncQueue(); });
+    els.workBody.querySelectorAll("[data-refused-remove]").forEach(button => button.onclick = () => {
+      if (!confirm("Dogodek bo trajno odstranjen s te naprave. Ali je že urejen v GrowMasterju?")) return;
+      dropRefused(button.dataset.refusedRemove); els.workDialog.close(); renderAll();
+    });
+  }
+  function dropRefused(id) { state.refused = state.refused.filter(x => x.id !== id); saveJson(REFUSED_KEY, state.refused); }
+  function retryRefused(id) {
+    const found = state.refused.find(x => x.id === id);
+    if (!found) return;
+    const { error, ...event } = found;
+    state.queue.push(event); saveJson(QUEUE_KEY, state.queue);
+    dropRefused(id);
   }
 
   function dayCard(label, value) { return `<div class="day-card"><span>${label}</span><strong>${value}</strong></div>`; }
@@ -348,6 +398,7 @@
     const counted = Number(els.countedCash.value);
     if (!Number.isFinite(counted) || counted < 0) return showMessage("Vnesi prešteto gotovino.", "error");
     if (!navigator.onLine || state.queue.length) return showMessage("Pred zaključkom sinhroniziraj vse dogodke.", "error");
+    if (state.refused.length && !confirm(`Zavrnjeni dogodki (${state.refused.length}) niso v GrowMasterju in po zaključku dneva zanj ne bodo več sprejeti. Vseeno zaključim dan?`)) return;
     try {
       const result = await api("/api/day-closes", { method: "POST", body: JSON.stringify({ business_date: localDate(), opening_cash_eur: Math.max(0, Number(els.openingCash.value || 0)), counted_cash_eur: counted, notes: els.dayNotes.value.trim() || null }) });
       els.dayDialog.close();
@@ -401,6 +452,7 @@
   els.unitsOpen.addEventListener("click", showUnits);
   els.stocktakeOpen.addEventListener("click", showStocktake);
   els.pickupOpen.addEventListener("click", showPickups);
+  els.refusedOpen.addEventListener("click", showRefused);
   els.workClose.addEventListener("click",()=>els.workDialog.close());
   els.search.addEventListener("input", renderProducts);
   els.refresh.addEventListener("click", async () => { await syncQueue(); await refreshInventory(); });

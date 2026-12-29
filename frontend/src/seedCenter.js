@@ -188,7 +188,7 @@ content.addEventListener("click", async (event) => {
       const value = useRate ? suggestion.observed_seed_rate_g_m2 : suggestion.observed_days_to_harvest;
       if (value == null) return;
       if (!window.confirm(`Potrdim ${suggestion.crop} ${suggestion.variety}: ${field} = ${value}?`)) return;
-      await post("/api/agronomy/learning/apply", { crop: suggestion.crop, variety: suggestion.variety, field, value, confirmation: "APPLY" });
+      await post("/api/agronomy/learning/apply", { crop: suggestion.crop, variety: suggestion.variety, [`new_${field}`]: value });
       done("Naučena vrednost je potrjena in zapisana v master podatke.");
     }
   } catch (error) { fail(error); }
