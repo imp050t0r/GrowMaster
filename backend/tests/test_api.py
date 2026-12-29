@@ -2022,7 +2022,7 @@ def test_bed_planting_and_task_workflow(monkeypatch) -> None:
         assert economics_after_usage["material_costs_eur"] == 6.75
         assert economics_after_usage["labor_costs_eur"] == 5
         assert economics_after_usage["costs_eur"] == 54.25
-        assert economics_after_usage["profit_eur"] == 54.25
+        assert economics_after_usage["profit_eur"] == 53.75  # includes the 0.50 EUR till return
 
         supplier_partial_payment = client.post(
             f"/api/purchase-orders/{purchase_data['id']}/payments",

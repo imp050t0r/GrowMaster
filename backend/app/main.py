@@ -273,6 +273,24 @@ def prepare_farm_on_first_setup(
     return removed_demo
 
 
+PICKUP_NOTE = "POS prevzem naročila "
+
+
+def mark_till_pickups(db: Session) -> None:
+    """Orders collected at the till before `picked_up` existed also have their own retail sale."""
+    notes = db.scalars(
+        select(RetailSale.notes).where(
+            RetailSale.farm_id == DEFAULT_FARM_ID,
+            RetailSale.notes.startswith(PICKUP_NOTE),
+        )
+    ).all()
+    order_ids = {int(number) for note in notes if (number := note.removeprefix(PICKUP_NOTE)).isdecimal()}
+    for order in db.scalars(select(Order).where(Order.farm_id == DEFAULT_FARM_ID, Order.status == "fulfilled")):
+        if order.id in order_ids:
+            order.status = "picked_up"
+    db.commit()
+
+
 def create_daily_backup_safely() -> None:
     try:
         with SessionLocal() as db:
@@ -296,6 +314,7 @@ async def lifespan(_: FastAPI):
     run_migrations()
     with SessionLocal() as db:
         seed_database(db)
+        mark_till_pickups(db)
     create_daily_backup_safely()
     stop_event = asyncio.Event()
     backup_task = asyncio.create_task(daily_backup_worker(stop_event))
@@ -710,6 +729,7 @@ async def restore_backup(
             safety_content, safety_summary["checksum_sha256"]
         )
         restore_parsed_backup(db, backup)
+        mark_till_pickups(db)
     except BackupValidationError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except BackupRestoreError as error:
@@ -2823,6 +2843,33 @@ def build_profitability_report(
             .selectinload(Planting.crop),
         )
     ).all()
+    returned_items = db.scalars(
+        select(RetailReturnItem)
+        .join(RetailReturnItem.retail_return)
+        .where(
+            RetailReturn.farm_id == DEFAULT_FARM_ID,
+            RetailReturn.return_date >= range_start,
+            RetailReturn.return_date <= range_end,
+        )
+        .options(
+            selectinload(RetailReturnItem.retail_sale_item)
+            .selectinload(RetailSaleItem.harvest)
+            .selectinload(Harvest.planting)
+            .selectinload(Planting.crop),
+        )
+    ).all()
+    # A till return is a negative sale on the day of the return.
+    sold = [
+        (sale.harvest, sale.quantity_kg, sale.quantity_kg * sale.price_per_kg_eur)
+        for sale in sales
+    ] + [
+        (
+            item.retail_sale_item.harvest,
+            -item.quantity_kg,
+            -item.quantity_kg * item.retail_sale_item.price_per_kg_eur,
+        )
+        for item in returned_items
+    ]
     costs = db.scalars(
         select(Cost)
         .where(
@@ -2917,14 +2964,12 @@ def build_profitability_report(
         crop_row = register_crop(bed_row, harvest.planting)
         bed_row["harvested_kg"] += harvest.quantity_kg
         crop_row["harvested_kg"] += harvest.quantity_kg
-    for sale in sales:
-        harvest = sale.harvest
+    for harvest, quantity_kg, revenue in sold:
         bed_row = bed_rows[harvest.bed_id]
         crop_row = register_crop(bed_row, harvest.planting)
-        revenue = sale.quantity_kg * sale.price_per_kg_eur
-        bed_row["sold_kg"] += sale.quantity_kg
+        bed_row["sold_kg"] += quantity_kg
         bed_row["gross_revenue_eur"] += revenue
-        crop_row["sold_kg"] += sale.quantity_kg
+        crop_row["sold_kg"] += quantity_kg
         crop_row["gross_revenue_eur"] += revenue
     for cost in costs:
         bed_row = bed_rows[cost.bed_id]
@@ -3002,9 +3047,7 @@ def build_profitability_report(
     overhead_costs_eur = sum(expense.amount_eur for expense in farm_expenses)
     material_costs_eur = sum(usage.total_cost_eur for usage in usages)
     labor_costs_eur = sum(entry.total_cost_eur for entry in labor_entries)
-    gross_revenue_eur = sum(
-        sale.quantity_kg * sale.price_per_kg_eur for sale in sales
-    )
+    gross_revenue_eur = sum(revenue for _, _, revenue in sold)
     credit_notes_eur = sum(note.total_eur for note in credit_notes)
     net_revenue_eur = gross_revenue_eur - credit_notes_eur
     costs_eur = (
@@ -3031,7 +3074,7 @@ def build_profitability_report(
         "summary": {
             "active_area_m2": round(active_area_m2, 2),
             "harvested_kg": round(sum(item.quantity_kg for item in harvests), 2),
-            "sold_kg": round(sum(item.quantity_kg for item in sales), 2),
+            "sold_kg": round(sum(quantity_kg for _, quantity_kg, _ in sold), 2),
             "gross_revenue_eur": round(gross_revenue_eur, 2),
             "credit_notes_eur": round(credit_notes_eur, 2),
             "net_revenue_eur": round(net_revenue_eur, 2),
@@ -3078,7 +3121,7 @@ def build_profitability_report(
         "by_bed": finalized_beds,
         "by_crop": finalized_crops,
         "note": (
-            "Prihodki sledijo datumu prodaje, dobropisi datumu izdaje, stroški pa "
+            "Prihodki sledijo datumu prodaje, vračila POS datumu vračila, dobropisi datumu izdaje, stroški pa "
             "datumu posameznega vnosa. Poročilo po kulturah vključuje samo stroške, "
             "pripisane konkretni setvi; preostanek je prikazan kot nealokiran. "
             "Splošni stroški kmetije znižajo skupni dobiček, ne pa rezultata "
@@ -3457,6 +3500,11 @@ def economics_by_bed(db: Session = Depends(get_db)) -> list[dict]:
             select(func.coalesce(func.sum(Sale.quantity_kg * Sale.price_per_kg_eur), 0.0))
             .join(Harvest, Sale.harvest_id == Harvest.id)
             .where(Harvest.bed_id == bed.id)
+        ) - db.scalar(
+            select(func.coalesce(func.sum(RetailReturnItem.quantity_kg * RetailSaleItem.price_per_kg_eur), 0.0))
+            .join(RetailSaleItem, RetailReturnItem.retail_sale_item_id == RetailSaleItem.id)
+            .join(Harvest, RetailSaleItem.harvest_id == Harvest.id)
+            .where(Harvest.bed_id == bed.id)
         )
         result.append(
             {
@@ -3555,11 +3603,12 @@ def invoice_summary(invoice: Invoice | None) -> dict | None:
 
 
 def serialize_order(order: Order) -> dict:
-    paid_eur = round(sum(payment.amount_eur for payment in order.payments), 2)
+    picked_up = order.status == "picked_up"
+    paid_eur = order.total_eur if picked_up else round(sum(payment.amount_eur for payment in order.payments), 2)
     outstanding_eur = round(max(0.0, order.total_eur - paid_eur), 2)
     payment_status = (
         "paid"
-        if order.status == "fulfilled" and outstanding_eur <= 0
+        if picked_up or (order.status == "fulfilled" and outstanding_eur <= 0)
         else "partial"
         if paid_eur > 0
         else "open"
@@ -3944,11 +3993,11 @@ def pos_fulfill_order(order_id: int, payload: PosPickupCreate, db: Session = Dep
     if order is None: raise HTTPException(status_code=404, detail="Naročilo ne obstaja.")
     if order.status != "confirmed": raise HTTPException(status_code=409, detail="Naročilo ni več odprto za prevzem.")
     ensure_business_day_open(db, date.today())
-    retail_sale = RetailSale(farm_id=DEFAULT_FARM_ID, customer_id=order.customer_id, sale_date=date.today(), payment_method=payload.payment_method, notes=f"POS prevzem naročila {order.id}", client_event_id=payload.client_event_id, device_id=payload.device_id)
+    retail_sale = RetailSale(farm_id=DEFAULT_FARM_ID, customer_id=order.customer_id, sale_date=date.today(), payment_method=payload.payment_method, notes=f"{PICKUP_NOTE}{order.id}", client_event_id=payload.client_event_id, device_id=payload.device_id)
     retail_sale.items = [RetailSaleItem(harvest_id=i.harvest_id, quantity_kg=i.quantity_kg, price_per_kg_eur=i.price_per_kg_eur, sale_unit="kg") for i in order.items]
     db.add(retail_sale)
     for item in order.items: db.add(Sale(farm_id=DEFAULT_FARM_ID, harvest_id=item.harvest_id, sale_date=date.today(), quantity_kg=item.quantity_kg, price_per_kg_eur=item.price_per_kg_eur, customer=order.customer.name))
-    order.status = "fulfilled"
+    order.status = "picked_up"  # The retail sale carries the revenue and payment.
     db.commit()
     saved = db.scalar(select(RetailSale).where(RetailSale.id == retail_sale.id).options(*retail_sale_options()))
     return {"message": "Rezervacija je prevzeta in plačilo evidentirano.", "already_recorded": False, **serialize_retail_sale(saved, get_sales_settings(db))}

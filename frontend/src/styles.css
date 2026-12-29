@@ -394,7 +394,7 @@ label.review-suggestion:has(input:checked) { border-color: #75ad8d; box-shadow: 
 .order-head > div span, .order-lines { color: #647a70; font-size: 0.86rem; }
 .order-status { padding: 5px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 900; text-transform: uppercase; }
 .order-status.confirmed { color: #795112; background: #fff0cc; }
-.order-status.fulfilled { color: #17603f; background: #dff3e7; }
+.order-status.fulfilled, .order-status.picked_up { color: #17603f; background: #dff3e7; }
 .order-status.cancelled { color: #7c3730; background: #f5dfdc; }
 .order-lines { display: grid; gap: 4px; }
 .order-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
