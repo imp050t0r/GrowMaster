@@ -23,3 +23,6 @@ installer/output/
 # OS
 .DS_Store
 Thumbs.db
+
+# Signing keys
+*.p12

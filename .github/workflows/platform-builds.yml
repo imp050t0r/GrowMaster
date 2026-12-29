@@ -110,8 +110,39 @@ jobs:
         run: |
           version="$(sed -n 's/export const APP_VERSION = "\([^"]*\)";/\1/p' frontend/src/version.js)"
           grep -F "versionName \"${version}\"" frontend/android/app/build.gradle
-      - working-directory: frontend/android
-        run: chmod +x gradlew && ./gradlew assembleDebug
+      # Android installs an update only when it is signed with the same key as the installed app.
+      # Pull requests use a throwaway key, so the real one is never exposed to unreviewed code.
+      - name: Build and verify signed APK
+        working-directory: frontend/android
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+        run: |
+          umask 077
+          keystore="$RUNNER_TEMP/growmaster.p12"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            KEYSTORE_PASSWORD="$(openssl rand -hex 16)"
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=GrowMaster PR" -keyout "$RUNNER_TEMP/pr.pem" -out "$RUNNER_TEMP/pr.crt"
+            openssl pkcs12 -export -name growmaster -inkey "$RUNNER_TEMP/pr.pem" -in "$RUNNER_TEMP/pr.crt" -out "$keystore" -passout env:KEYSTORE_PASSWORD
+          elif [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Android signing key is missing. Run scripts/create-android-key.ps1 once."
+            exit 1
+          else
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+          fi
+          export KEYSTORE_PASSWORD
+          chmod +x gradlew
+          ./gradlew assembleDebug \
+            -Pandroid.injected.signing.store.file="$keystore" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias=growmaster \
+            -Pandroid.injected.signing.key.password="$KEYSTORE_PASSWORD"
+          expected="$(openssl pkcs12 -in "$keystore" -passin env:KEYSTORE_PASSWORD -nokeys | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')"
+          apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee "$RUNNER_TEMP/signer.txt"
+          grep -qF "${expected:?}" "$RUNNER_TEMP/signer.txt" || { echo "::error::APK is not signed with the expected key."; exit 1; }
+          rm -f "$keystore" "$RUNNER_TEMP/pr.pem"
       - uses: actions/upload-artifact@v4
         with:
           name: GrowMaster-Android-APK
