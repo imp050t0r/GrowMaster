@@ -4453,7 +4453,12 @@ def get_sales_settings(db: Session) -> SalesSettings:
             basic_agriculture_invoice_exemption=True,
             seller_name=farm.name if farm else "GrowMaster kmetija",
         )
-        db.add(settings)
+        try:
+            with db.begin_nested():
+                db.add(settings)
+        except IntegrityError:
+            # The first page load asks for these settings in parallel; another request has just created them.
+            return db.get(SalesSettings, DEFAULT_FARM_ID)
         db.commit()
         db.refresh(settings)
     return settings
