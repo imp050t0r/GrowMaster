@@ -22,10 +22,9 @@ from app.irrigation_routes import router as irrigation_router
 from app.irrigation_hydraulics_routes import router as irrigation_hydraulics_router
 from app.past_crops import router as past_crops_router
 from app.fertilization_routes import router as fertilization_router
-from app.farm_weather import router as farm_weather_router
 
 
-APP_VERSION = "1.25.28"
+APP_VERSION = "1.25.29"
 main_module.APP_VERSION = APP_VERSION
 app = main_module.app
 app.version = APP_VERSION
@@ -109,4 +108,3 @@ app.include_router(irrigation_hydraulics_router)
 app.include_router(past_crops_router)
 
 app.include_router(fertilization_router)
-app.include_router(farm_weather_router)

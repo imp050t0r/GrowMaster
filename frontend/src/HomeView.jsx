@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { apiRequest } from "./platform";
-import { countLabel, dayLabel, EVENT_LABELS, shortDate, splitEvents, TASK_FORMS, taskShortcut, weatherAlertDays, weatherDay } from "./homePlan";
-
-const degrees = (value) => `${Number(value).toLocaleString("sl-SI")} °C`;
+import { countLabel, dayLabel, EVENT_LABELS, shortDate, splitEvents, TASK_FORMS, taskShortcut } from "./homePlan";
 
 export function TaskShortcut({ task, onPlan, onHarvest }) {
   const shortcut = taskShortcut(task);
@@ -30,11 +28,9 @@ function EventRow({ event }) {
 }
 
 export function HomeView({ today, dashboard, beds, week, taskReview, selectedReviewKeys, toggleReviewSuggestion, selectAllReviewSuggestions, applyTaskReview, reviewApplying, openView, onAddTask, onFinishTask, onPlan, onHarvest }) {
-  const [weather, setWeather] = useState(null);
   const [irrigation, setIrrigation] = useState(null);
   useEffect(() => {
     let closed = false;
-    apiRequest("/api/weather").then((data) => { if (!closed) setWeather(data); }).catch(() => {});
     apiRequest("/api/irrigation/automatic-irrigation").then((data) => { if (!closed) setIrrigation(data); }).catch(() => {});
     return () => { closed = true; };
   }, []);
@@ -44,15 +40,9 @@ export function HomeView({ today, dashboard, beds, week, taskReview, selectedRev
   const overdue = taskReview.overdue_tasks;
   const openTasks = dashboard.tasks.filter((task) => task.status !== "completed");
   const { todayEvents, week: weekDays } = splitEvents(week, today);
-  const alerts = weatherAlertDays(weather, today);
-  const todayWeather = weatherDay(weather, today);
   const emptyBeds = beds.filter((bed) => bed.status === "empty").length;
   const allSelected = taskReview.suggestions.length > 0 && selectedReviewKeys.length === taskReview.suggestions.length;
   const actions = { onFinish: onFinishTask, onPlan, onHarvest };
-  const weatherLine = [
-    todayWeather?.high_c != null && todayWeather?.low_c != null && `danes ${degrees(todayWeather.low_c)} do ${degrees(todayWeather.high_c)}`,
-    ...(weather?.sensors || []).slice(0, 3).map((sensor) => `${sensor.name}: ${sensor.value.toLocaleString("sl-SI")} ${sensor.unit}`),
-  ].filter(Boolean).join(" · ");
 
   return <>
     <section className="panel home-today">
@@ -60,11 +50,6 @@ export function HomeView({ today, dashboard, beds, week, taskReview, selectedRev
         <div><p className="eyebrow">Danes</p><h2>{dayLabel(today)}</h2></div>
         <button type="button" className="primary-button" onClick={onAddTask}>+ DODAJ</button>
       </div>
-
-      {alerts.length > 0 && <div className="home-alert" role="status">
-        <strong>Vreme zahteva pozornost</strong>
-        {alerts.map((day) => <span key={day.date}>{day.date === today ? "danes" : dayLabel(day.date)}: {day.alerts.map((alert) => alert.text).join(", ")}</span>)}
-      </div>}
 
       {overdue.length > 0 && <div className="home-group">
         <h3 className="home-overdue-title">Zamujeno: {countLabel(overdue.length, TASK_FORMS)}</h3>
@@ -87,15 +72,11 @@ export function HomeView({ today, dashboard, beds, week, taskReview, selectedRev
         {day.items.map((event, index) => <EventRow key={`${event.type}-${index}`} event={event} />)}
       </div>)}
       {!weekDays.length && <p className="muted">Ni načrtovanih setev, žetev, dostav ali opravil.</p>}
-      <div className="home-status">
-        {irrigation && <button type="button" className="text-button" onClick={() => openView("irrigation")}>
+      {irrigation && <div className="home-status">
+        <button type="button" className="text-button" onClick={() => openView("irrigation")}>
           {irrigation.executor === "growmaster" ? "Samodejno zalivanje" : "Usklajevanje zalivanja s Home Assistantom"}: {irrigation.enabled ? `vključeno, po ${irrigation.run_after_local_time}` : "izključeno"} →
-        </button>}
-        {weather && (weather.available
-          ? weatherLine && <span>Vreme: {weatherLine}</span>
-          : weather.configured ? <span>{weather.message}</span>
-            : <button type="button" className="text-button" onClick={() => openView("irrigation", "irrigation-connections")}>Vreme ni povezano. Poveži Home Assistant →</button>)}
-      </div>
+        </button>
+      </div>}
     </section>
 
     <section className="panel home-beds">

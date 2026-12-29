@@ -39,21 +39,6 @@ export function splitEvents(events, today) {
   return { todayEvents, week: [...days].map(([date, items]) => ({ date, items })) };
 }
 
-export function weatherDay(weather, date) {
-  return (weather?.days || []).find((day) => day.date === date) || null;
-}
-
-export function weatherAlertDays(weather, today) {
-  return (weather?.days || []).filter((day) => day.date >= today && day.alerts?.length);
-}
-
-// Rain and wind do not reach beds in a tunnel or greenhouse; frost can still matter there.
-export function sowingWeatherWarnings(weather, date, location) {
-  return (weatherDay(weather, date)?.alerts || [])
-    .filter((alert) => location !== "protected" || alert.type === "frost")
-    .map((alert) => alert.text);
-}
-
 export function defaultReviewKeys(suggestions) {
   return (suggestions || []).filter((item) => item.priority !== "low").map((item) => item.key);
 }
