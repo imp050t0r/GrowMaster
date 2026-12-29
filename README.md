@@ -89,7 +89,7 @@ Version 1.19 adds the integrated **Gredičnik** module for metric bed-layout cal
 - production frontend image with Nginx, same-origin API proxying and service health checks
 - PostgreSQL, FastAPI and React/Vite in Docker Compose
 - installable PWA with the GrowMaster carrot icon and privacy-safe application-shell caching
-- Android and iPhone Capacitor builds with a configurable farm-server connection
+- Android Capacitor build with a configurable farm-server connection; iPhone uses the PWA
 - revocable native-device sessions for real-time desktop/mobile synchronization
 - guided Windows installer that preserves data across upgrades and uninstall/reinstall
 - optional Caddy HTTPS deployment for synchronized access outside the local network
