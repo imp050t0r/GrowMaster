@@ -1,11 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countLabel, dayLabel, defaultReviewKeys, shortDate, sowingWeatherWarnings, splitEvents, TASK_FORMS, taskShortcut, weatherAlertDays } from "./homePlan.js";
-
-const weather = { days: [
-  { date: "2026-12-29", alerts: [{ type: "frost", text: "zmrzal" }, { type: "rain", text: "dež" }] },
-  { date: "2026-12-30", alerts: [] },
-] };
+import { countLabel, dayLabel, defaultReviewKeys, shortDate, splitEvents, TASK_FORMS, taskShortcut } from "./homePlan.js";
 
 test("dates and counts use Slovenian forms", () => {
   assert.equal(shortDate("2026-10-04"), "4. 10.");
@@ -21,14 +16,6 @@ test("today and the coming week are separated", () => {
     { date: "2026-12-29", type: "task" }, { date: "2026-12-29", type: "delivery" }], "2026-12-28");
   assert.deepEqual(result.todayEvents.map((item) => item.type), ["sowing"]);
   assert.deepEqual(result.week.map((day) => [day.date, day.items.length]), [["2026-12-29", 2]]);
-});
-
-test("weather warnings respect the date and a protected bed", () => {
-  assert.deepEqual(sowingWeatherWarnings(weather, "2026-12-29", "outdoor"), ["zmrzal", "dež"]);
-  assert.deepEqual(sowingWeatherWarnings(weather, "2026-12-29", "protected"), ["zmrzal"]);
-  assert.deepEqual(sowingWeatherWarnings(null, "2026-12-29"), []);
-  assert.deepEqual(weatherAlertDays(weather, "2026-12-28").map((day) => day.date), ["2026-12-29"]);
-  assert.deepEqual(weatherAlertDays(weather, "2026-12-30"), []);
 });
 
 test("low-priority suggestions are not preselected", () => {

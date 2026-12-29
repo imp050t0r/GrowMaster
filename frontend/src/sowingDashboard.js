@@ -1,5 +1,4 @@
 import { apiRequest } from "./platform";
-import { sowingWeatherWarnings } from "./homePlan";
 
 const CARD_ID = "gm-sowing-dashboard-card";
 const STYLE_ID = "gm-sowing-dashboard-style";
@@ -32,7 +31,7 @@ function flattenForecast(data){
   return rows;
 }
 
-function buildQueue(forecast, plans, crops, beds, plantings, weather){
+function buildQueue(forecast, plans, crops, beds, plantings){
   const cropById=new Map((crops||[]).map(c=>[String(c.id),c]));
   const bedById=new Map((beds||[]).map(b=>[String(b.id),b]));
   const planById=new Map((plans||[]).map(p=>[String(p.id),p]));
@@ -70,8 +69,6 @@ function buildQueue(forecast, plans, crops, beds, plantings, weather){
     else if(months.length) ok("termin sezonsko primeren");
     else warn("sezonski koledar ni določen");
 
-    sowingWeatherWarnings(weather,String(row.sowing_date||""),bed.location).forEach(text=>warn(`napoved: ${text}`));
-
     return {...row,status,reasons,is_today:String(row.sowing_date)===today,bed_id:bed.id,crop_family:crop.family};
   }).sort((a,b)=>String(a.sowing_date).localeCompare(String(b.sowing_date))||String(a.bed).localeCompare(String(b.bed)));
 }
@@ -82,12 +79,12 @@ function renderRows(items){
   return `<div class="gm-sow-list">${items.map(item=>`<div class="gm-sow-row"><div class="gm-sow-date">${esc(shortDate(item.sowing_date))}</div><div class="gm-sow-main"><strong>${esc(item.crop)} · ${esc(item.variety)}</strong><small>Gredica ${esc(item.bed)}${item.required_quantity!=null?` · ${Number(item.required_quantity).toLocaleString("sl-SI",{maximumFractionDigits:2})} ${esc(item.unit)} semena`:""}</small><div class="gm-sow-reasons">${[...item.reasons].sort((a,b)=>REASON_ORDER[a.level]-REASON_ORDER[b.level]).slice(0,5).map(r=>`<span class="gm-sow-chip ${r.level}">${esc(r.text)}</span>`).join("")}</div></div><div class="gm-sow-status ${item.status}">${item.status==="READY"?"POSEJ":item.status==="ATTENTION"?"PREVERI":"USTAVI"}</div></div>`).join("")}</div>`;
 }
 
-function render(card, queue, weather){
+function render(card, queue){
   // Nothing to sow this week: keep the home screen quiet.
   card.hidden=!queue.length;
   const todayRows=queue.filter(i=>i.is_today); const weekRows=queue.filter(i=>!i.is_today);
   const ready=queue.filter(i=>i.status==="READY").length; const attention=queue.filter(i=>i.status==="ATTENTION").length; const blocked=queue.filter(i=>i.status==="BLOCKED").length;
-  card.innerHTML=`<div class="gm-sow-head"><div><span class="gm-sow-kicker">Operativni plan · 7 dni</span><h2>🗓️ Kaj posejati danes / ta teden</h2><p>Crop Plan + kolobar + sezonski termin + prosta gredica + zaloga semena.</p></div><div class="gm-sow-actions"><button type="button" class="gm-sow-button secondary" data-gm-sow-refresh>OSVEŽI</button><button type="button" class="gm-sow-button" data-gm-sow-seed>SEED CENTER</button></div></div><div class="gm-sow-metrics"><div class="gm-sow-metric"><span>Skupaj</span><strong>${queue.length}</strong></div><div class="gm-sow-metric"><span>Pripravljeno</span><strong>${ready}</strong></div><div class="gm-sow-metric warn"><span>Preveri</span><strong>${attention}</strong></div><div class="gm-sow-metric block"><span>Blokirano</span><strong>${blocked}</strong></div></div><div class="gm-sow-section"><h3>Danes</h3>${renderRows(todayRows)}</div><div class="gm-sow-section"><h3>Preostanek tedna</h3>${renderRows(weekRows)}</div><div class="gm-sow-note">${esc(weather?.days?.length?"Zmrzal, močan dež in veter iz napovedi Home Assistanta so opozorila; setve ne blokirajo.":"Vremenska napoved ni na voljo, zato v oceni setve ni upoštevana.")}</div>`;
+  card.innerHTML=`<div class="gm-sow-head"><div><span class="gm-sow-kicker">Operativni plan · 7 dni</span><h2>🗓️ Kaj posejati danes / ta teden</h2><p>Crop Plan + kolobar + sezonski termin + prosta gredica + zaloga semena.</p></div><div class="gm-sow-actions"><button type="button" class="gm-sow-button secondary" data-gm-sow-refresh>OSVEŽI</button><button type="button" class="gm-sow-button" data-gm-sow-seed>SEED CENTER</button></div></div><div class="gm-sow-metrics"><div class="gm-sow-metric"><span>Skupaj</span><strong>${queue.length}</strong></div><div class="gm-sow-metric"><span>Pripravljeno</span><strong>${ready}</strong></div><div class="gm-sow-metric warn"><span>Preveri</span><strong>${attention}</strong></div><div class="gm-sow-metric block"><span>Blokirano</span><strong>${blocked}</strong></div></div><div class="gm-sow-section"><h3>Danes</h3>${renderRows(todayRows)}</div><div class="gm-sow-section"><h3>Preostanek tedna</h3>${renderRows(weekRows)}</div>`;
   card.querySelector("[data-gm-sow-refresh]")?.addEventListener("click",()=>refresh(true));
   card.querySelector("[data-gm-sow-seed]")?.addEventListener("click",()=>window.GrowMasterSeedCenter?.open?.("forecast"));
 }
@@ -97,8 +94,8 @@ async function refresh(force=false){
   const a=anchor(); if(!a||loading) return; if(!force&&Date.now()-lastLoadedAt<60000&&document.getElementById(CARD_ID)) return;
   loading=true; let card=document.getElementById(CARD_ID); if(!card){card=document.createElement("section");card.id=CARD_ID;card.className="panel";card.hidden=true;a.append(card);} card.innerHTML=`<div class="gm-sow-empty">Sestavljam operativni setveni seznam …</div>`;
   try{
-    const [forecast,plans,crops,beds,plantings,weather]=await Promise.all([apiRequest("/api/seed-inventory/forecast?horizon_days=7"),apiRequest("/api/plans"),apiRequest("/api/crops"),apiRequest("/api/beds"),apiRequest("/api/plantings"),apiRequest("/api/weather").catch(()=>null)]);
-    render(card,buildQueue(forecast,plans,crops,beds,plantings,weather),weather); lastLoadedAt=Date.now();
+    const [forecast,plans,crops,beds,plantings]=await Promise.all([apiRequest("/api/seed-inventory/forecast?horizon_days=7"),apiRequest("/api/plans"),apiRequest("/api/crops"),apiRequest("/api/beds"),apiRequest("/api/plantings")]);
+    render(card,buildQueue(forecast,plans,crops,beds,plantings)); lastLoadedAt=Date.now();
   }catch(error){card.hidden=false;card.innerHTML=`<div class="gm-sow-note">Operativni setveni seznam trenutno ni na voljo: ${esc(error.message||"napaka pri povezavi")}</div>`;}finally{loading=false;}
 }
 function sync(){const a=anchor();const card=document.getElementById(CARD_ID);if(!a){card?.remove();return;}refresh(false);}

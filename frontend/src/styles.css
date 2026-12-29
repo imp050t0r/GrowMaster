@@ -888,7 +888,6 @@ label.water-check input { width: auto; }
 .home-row > div:not(.home-row-actions) { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .home-row small, .home-beds small { color: #597267; }
 .home-row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.home-alert { display: grid; gap: 4px; padding: 12px 14px; color: #6e3c00; background: #fff4df; border: 1px solid #edcf92; border-radius: 12px; }
 .home-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 14px; color: #597267; font-size: 0.86rem; }
 .home-status .text-button { padding-left: 0; text-align: left; }
 .home-beds { display: flex; align-items: center; justify-content: space-between; gap: 16px; }

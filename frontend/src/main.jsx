@@ -19,6 +19,7 @@ import { WorkloadForecast } from "./WorkloadForecast";
 import { DtmLearning } from "./DtmLearning";
 import { SuccessionReview } from "./SuccessionReview";
 import { BedHistory, PastCrops } from "./BedHistory";
+import { BedTimeline, BedTimelineDetail, useBedTimeline } from "./BedTimeline";
 import { HomeView, TaskShortcut } from "./HomeView";
 import { countLabel, defaultReviewKeys, shortDate, TASK_FORMS } from "./homePlan";
 import {
@@ -1563,6 +1564,8 @@ function App() {
 
 function BedsView({ crops, beds, bedForm, setBedForm, createBed, openBed, selectedBed, setSelectedBed, bedSizeForm, setBedSizeForm, updateBedSize, finishPlanting, refreshBeds, profitability, onPlan, onHarvest }) {
   const [formOpen, setFormOpen] = useState(false);
+  const [showTimeline, setShowTimeline] = useState(false);
+  const timeline = useBedTimeline(beds);
   const detailRef = useRef(null);
   useEffect(() => { if (selectedBed?.id) detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, [selectedBed?.id]);
   const results = new Map((profitability.by_bed || []).map((row) => [row.bed_id, row]));
@@ -1580,7 +1583,11 @@ function BedsView({ crops, beds, bedForm, setBedForm, createBed, openBed, select
           <label>Dolžina (m)<input type="number" step="0.1" min="0.1" value={bedForm.length_m} onChange={(event) => setBedForm({ ...bedForm, length_m: event.target.value })} required /></label>
           <button className="primary-button" type="submit">DODAJ GREDICO</button>
         </form>}
-        <div className="bed-grid">
+        <div className="home-row-actions" role="group" aria-label="Prikaz gredic">
+          <button type="button" className={showTimeline ? "secondary-button" : "primary-button"} aria-pressed={!showTimeline} onClick={() => setShowTimeline(false)}>KARTICE</button>
+          <button type="button" className={showTimeline ? "primary-button" : "secondary-button"} aria-pressed={showTimeline} onClick={() => setShowTimeline(true)}>ČASOVNICA</button>
+        </div>
+        {showTimeline ? <BedTimeline {...timeline} onOpen={openBed} onPlan={onPlan} Download={ProtectedDownloadButton} /> : <div className="bed-grid">
           {beds.map((bed) => (
             <button className="bed-card" key={bed.id} onClick={() => openBed(bed.id)}>
               <div className="bed-card-top"><h3>{bed.name}</h3><span className={`bed-status ${bed.status}`}>{bed.status === "empty" ? "Prazna" : "Raste"}</span></div>
@@ -1592,7 +1599,7 @@ function BedsView({ crops, beds, bedForm, setBedForm, createBed, openBed, select
               {bed.has_open_tasks && <small className="task-flag">● odprto opravilo</small>}
             </button>
           ))}
-        </div>
+        </div>}
       </section>
 
       {selectedBed && (
@@ -1603,6 +1610,7 @@ function BedsView({ crops, beds, bedForm, setBedForm, createBed, openBed, select
             <button type="button" className={selectedBed.current_planting ? "secondary-button" : "primary-button"} onClick={() => onPlan(selectedBed.id)}>{selectedBed.current_planting ? "NAČRTUJ NASLEDNJO SETEV" : "NAČRTUJ SETEV"}</button>
             {results.has(selectedBed.id) && <span className="muted">{resultText(results.get(selectedBed.id))} (brez splošnih stroškov kmetije)</span>}
           </div>
+          <BedTimelineDetail {...timeline} bedId={selectedBed.id} onPlan={onPlan} Download={ProtectedDownloadButton} />
           <form className="inline-form" onSubmit={async (event) => { event.preventDefault(); try { await apiRequest(`/api/beds/${selectedBed.id}/gerk`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gerk_pid: event.currentTarget.elements.gerk_pid.value }) }); await refreshBeds(); await openBed(selectedBed.id); } catch (error) { window.alert(error.message); } }}>
             <label>GERK-PID<input name="gerk_pid" key={selectedBed.id + ':' + selectedBed.gerk_pid} defaultValue={selectedBed.gerk_pid || ""} placeholder="Vpiši številko GERK" /></label><button className="secondary-button" type="submit">SHRANI GERK</button>
           </form>

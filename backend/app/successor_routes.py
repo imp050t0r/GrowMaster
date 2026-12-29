@@ -3,8 +3,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -30,6 +30,7 @@ from app.seeding_profiles import seeding_profile
 from app.dynamic_dtm import store_prediction
 from app.south_asian_market import SEASON_PRESETS, TARGET_MARKETS, apply_market
 from app.succession import review as succession_review
+from app.bed_timeline import bed_timeline, timeline_csv
 from app.harvest_comparison import harvest_report
 from app.dtm_learning import learning_report, apply_suggestion, save_result, snapshot
 from app.workload import workload_report
@@ -192,6 +193,25 @@ def checked_succession_state(db: Session, token: str):
     if state[3]["token"] != token:
         raise HTTPException(status_code=409, detail="Načrt ali napoved se je spremenila. Osveži pregled sukcesij in ponovno preveri predlog.")
     return state
+
+
+@router.get("/api/planning/bed-timeline")
+def get_bed_timeline(db: Session = Depends(get_db)) -> dict:
+    transplants = dict(db.execute(select(CropPlan.planting_id, CropPlan.transplant_date).where(
+        CropPlan.farm_id == DEFAULT_FARM_ID, CropPlan.planting_id.is_not(None), CropPlan.transplant_date.is_not(None),
+    )).all())
+    first_harvests = dict(db.execute(select(Harvest.planting_id, func.min(Harvest.harvest_date)).where(
+        Harvest.farm_id == DEFAULT_FARM_ID).group_by(Harvest.planting_id)).all())
+    return bed_timeline(succession_state(db), transplants, first_harvests, date.today())
+
+
+@router.get("/api/planning/bed-timeline.csv")
+def export_bed_timeline(bed_id: int | None = None, db: Session = Depends(get_db)) -> Response:
+    beds = [bed for bed in get_bed_timeline(db)["beds"] if bed_id is None or bed["id"] == bed_id]
+    if bed_id is not None and not beds:
+        raise HTTPException(status_code=404, detail="Gredica ne obstaja.")
+    return Response(timeline_csv(beds), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="GrowMaster_casovnica.csv"'})
 
 
 @router.get("/api/planning/successions")
